@@ -144,7 +144,7 @@ struct SettingsAppearanceSchedulingTests {
       createdAt: Date(timeIntervalSince1970: 1_700_000_000),
       appVersion: "1.0.0", dataVersion: "fixture").write(to: portableFile)
     model.configuration.documentDraft.input.capsLockUppercase.toggle()
-    try require(model.canApplyChanges, "fixture did not prepare a valid settings draft")
+    try await wait("fixture did not prepare a valid settings draft") { model.canApplyChanges }
     var inspectedArchive: SettingsDataCoordinator.PortableImportCandidate?
     model.inspectPortableImport(portableFile) { inspectedArchive = $0 }
     try require(model.activeOperation?.kind == .archiveInspection
