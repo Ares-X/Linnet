@@ -535,6 +535,12 @@ extension SettingsModel {
     }
   }
 
+  func cancelArchiveInspection() -> Bool {
+    guard activeOperation?.kind == .archiveInspection else { return false }
+    cancelActiveOperation()
+    return true
+  }
+
   func cancelActiveOperation() {
     guard activeOperation?.cancellable == true else { return }
     activeOperation?.cancellationAvailable = false

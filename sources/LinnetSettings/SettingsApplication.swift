@@ -46,11 +46,7 @@ final class SettingsApplicationDelegate: NSObject, NSApplicationDelegate {
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     if terminationPending { return .terminateLater }
     if model.operationActive {
-      if model.activeOperation?.kind == .archiveInspection {
-        model.cancelActiveOperation()
-      } else {
-        NSSound.beep()
-      }
+      if !model.cancelArchiveInspection() { NSSound.beep() }
       return .terminateCancel
     }
     guard model.pendingChanges else {
