@@ -596,6 +596,15 @@ extension SettingsModel {
         acceptance: acceptance,
         success: success
       )
+    } catch let error as SettingsDataCoordinator.DiagnosticPersonalDataError {
+      configuration.markSourceUnreadable()
+      diagnostics = nil
+      status = .settingsLoadFailed
+      settingsModelLogger.error(
+        "Personal data could not be read for diagnostics: \(error.localizedDescription, privacy: .private)"
+      )
+      refreshBackups()
+      return false
     } catch SettingsDataCoordinator.Failure.staleRevision {
       presentStaleOperation()
     } catch SettingsDataCoordinator.Failure.cancelled {

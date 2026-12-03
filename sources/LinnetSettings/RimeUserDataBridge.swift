@@ -445,31 +445,35 @@ extension RimeUserDataBridge {
     guard schema.withCString({ rime.select_schema(session, $0) }) else {
       throw Failure.smokeFailed("schema \(schema)")
     }
-    let builtIn: HallelujahSubstitutionImporter.SmokeProbe
+    let trigger: String
     switch schema {
-    case "linnet_zh": builtIn = .init(trigger: "nihk", expectedValue: "你好")
-    case "linnet_zh_pinyin": builtIn = .init(trigger: "nihao", expectedValue: "你好")
-    case "linnet_zh_flypy": builtIn = .init(trigger: "nihc", expectedValue: "你好")
-    case "linnet_zh_mspy", "linnet_zh_sogou", "linnet_zh_abc":
-      builtIn = .init(trigger: "nihk", expectedValue: "你好")
-    case "linnet_zh_ziguang": builtIn = .init(trigger: "nihq", expectedValue: "你好")
-    case "linnet_zh_jiajia": builtIn = .init(trigger: "nihd", expectedValue: "你好")
-    case "linnet_en": builtIn = .init(trigger: "hello", expectedValue: "hello")
+    case "linnet_zh", "linnet_zh_mspy", "linnet_zh_sogou", "linnet_zh_abc": trigger = "nihk"
+    case "linnet_zh_pinyin": trigger = "nihao"
+    case "linnet_zh_flypy": trigger = "nihc"
+    case "linnet_zh_ziguang": trigger = "nihq"
+    case "linnet_zh_jiajia": trigger = "nihd"
+    case "linnet_en": trigger = "hello"
     default: throw Failure.invalidSchema(schema)
     }
-    try expectCandidate(builtIn, schema: schema, session: session)
-    rime.clear_composition(session)
+    // User settings can hide or reorder the conversion of an otherwise valid input.
+    try checkComposition(trigger, schema: schema, session: session)
     if let substitutionProbe {
-      try expectCandidate(substitutionProbe, schema: schema, session: session)
+      rime.clear_composition(session)
+      try checkComposition(
+        substitutionProbe.trigger,
+        schema: schema,
+        session: session,
+        expectedCandidate: substitutionProbe.expectedValue)
     }
   }
 
-  private func expectCandidate(
-    _ probe: HallelujahSubstitutionImporter.SmokeProbe,
+  private func checkComposition(
+    _ trigger: String,
     schema: String,
-    session: RimeSessionId
+    session: RimeSessionId,
+    expectedCandidate: String? = nil
   ) throws {
-    guard probe.trigger.withCString({ rime.simulate_key_sequence(session, $0) }) else {
+    guard trigger.withCString({ rime.simulate_key_sequence(session, $0) }) else {
       throw Failure.smokeFailed("input \(schema)")
     }
     var context = RimeContext_stdbool()
@@ -478,8 +482,10 @@ extension RimeUserDataBridge {
       throw Failure.smokeFailed("context \(schema)")
     }
     defer { _ = rime.free_context(&context) }
+    guard context.composition.length > 0 else { throw Failure.smokeFailed("composition \(schema)") }
+    guard let expectedCandidate else { return }
     let matched = (0..<Int(context.menu.num_candidates)).contains { index in
-      context.menu.candidates.map { String(cString: $0[index].text) == probe.expectedValue }
+      context.menu.candidates.map { String(cString: $0[index].text) == expectedCandidate }
         ?? false
     }
     guard matched else { throw Failure.smokeFailed("result \(schema)") }

@@ -47,13 +47,38 @@ struct SettingsAppearanceSchedulingTests {
       && unavailableModel.configuration.personalDraft.customWords.first?.value == "retained draft",
       "retrying a restored Registry did not recover editability while preserving the draft")
     unavailableModel.discardPendingChanges()
+    let historyID = UUID()
+    let existingBackup = registry.backupsDirectory
+      .appending(path: historyID.uuidString)
+      .appending(path: "backup")
+    let stableBackup = existingBackup.appending(path: "stable")
+    try directory(stableBackup)
+    try directory(existingBackup.appending(path: "user-dictionaries"))
+    _ = try LinnetBackupStore.snapshotStable(from: registry.userDataDirectory, to: stableBackup)
+    let manifest = try LinnetBackupStore.commitBackup(.init(
+      backupDirectory: existingBackup, backupID: UUID(), transactionID: historyID,
+      operation: .applyPersonalData, createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+      appVersion: "1.0.0", dataVersion: "fixture", transactionsRoot: registry.backupsDirectory,
+      maximumVerifiedBackups: 5, protectedTransactionIDs: []))
     let personalFile = registry.userDataDirectory.appending(path: LinnetPersonalDataStore.customWordsFile)
     let originalPersonalFile = try? Data(contentsOf: personalFile)
-    try Data("invalid row without a code\n".utf8).write(to: personalFile)
+    let unreadableBytes = Data("invalid row without a code\n".utf8)
+    try unreadableBytes.write(to: personalFile)
     let unreadableModel = SettingsModel(bundle: bundle)
     await unreadableModel.prepareInitialState()
     try require(unreadableModel.configuration.readiness == .sourceUnreadable,
       "valid Registry data incorrectly unlocked an unreadable personal source")
+    unreadableModel.refreshDiagnostics()
+    try await wait("the unreadable personal source hid its verified backup") {
+      guard !unreadableModel.operationActive,
+        case .loaded(let records) = unreadableModel.backupHistory else { return false }
+      return records.contains { $0.state == .verified(manifest) }
+    }
+    try require(unreadableModel.status == .settingsLoadFailed && unreadableModel.diagnostics == nil
+      && unreadableModel.canRestoreBackup && !unreadableModel.configuration.canPersist,
+      "diagnostics did not distinguish available history from unreadable personal data")
+    try require(try Data(contentsOf: personalFile) == unreadableBytes,
+      "viewing backups rewrote unreadable personal data")
     if let originalPersonalFile {
       try originalPersonalFile.write(to: personalFile)
     } else {

@@ -553,58 +553,41 @@ extension LinnetBackupStore {
   static func snapshotStable(from live: URL, to backup: URL) throws
     -> LinnetPersonalDataStore.Snapshot {
     try requireDirectory(live)
-    try requireDirectory(backup)
-    guard try immediateChildren(of: backup)
-      .isEmpty
-    else {
-      throw Failure.unsafeArtifact("stable")
-    }
-
     let snapshot = try LinnetPersonalDataStore.snapshot(from: live)
-    let canonicalURLs = canonicalPersonalFiles.map { live.appending(path: $0) }
-    let canonicalComplete = canonicalURLs.allSatisfy {
-      FileManager.default.fileExists(atPath: $0.path)
+    try preserveStableSources(from: live, to: backup, normalizing: snapshot.data)
+    return snapshot
+  }
+
+  /// A recovery from unparseable personal data preserves the original files
+  /// without adopting legacy values or inventing replacements for missing files.
+  static func preserveStableSources(
+    from live: URL, to backup: URL, normalizing data: LinnetPersonalData? = nil
+  ) throws {
+    try requireDirectory(live)
+    try requireDirectory(backup)
+    guard try immediateChildren(of: backup).isEmpty else { throw Failure.unsafeArtifact("stable") }
+    let sources = try immediateChildren(of: live).filter { source in
+      let name = source.lastPathComponent
+      return canonicalPersonalFiles.contains(name)
+        || stableSourceNameIsAllowed(name)
+        || (data == nil && name == LinnetPersonalDataStore.legacyUserSettingsFile)
     }
-    for source in canonicalURLs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent })
-    where FileManager.default.fileExists(atPath: source.path) {
+    for source in sources {
       _ = try cloneRegularFile(
         source,
         to: backup.appending(path: source.lastPathComponent))
     }
-    if !canonicalComplete {
-      try LinnetPersonalDataStore.writeBackupNormalization(
-        snapshot.data,
-        to: backup
-      )
+    guard let data else { return }
+    let names = Set(sources.map(\.lastPathComponent))
+    if !canonicalPersonalFiles.isSubset(of: names) {
+      try LinnetPersonalDataStore.writeBackupNormalization(data, to: backup)
     }
-    let liveDocument = live.appending(path: LinnetSettingsDocumentStore.fileName)
-    if FileManager.default.fileExists(atPath: liveDocument.path) {
-      _ = try cloneRegularFile(
-        liveDocument,
-        to: backup.appending(path: LinnetSettingsDocumentStore.fileName))
-    } else {
+    if !names.contains(LinnetSettingsDocumentStore.fileName) {
       try LinnetSettingsDocumentStore.write(
         LinnetSettingsDocumentStore.adoptLegacy(from: live),
         to: backup
       )
     }
-
-    let candidates = try immediateChildren(
-      of: live).filter { url in
-      let name = url.lastPathComponent
-      guard !canonicalPersonalFiles.contains(name),
-        name != LinnetSettingsDocumentStore.fileName
-      else { return false }
-      return stableFiles.contains(name) || name.hasSuffix(".custom.yaml")
-    }.sorted { $0.lastPathComponent < $1.lastPathComponent }
-    for source in candidates {
-      let name = source.lastPathComponent
-      guard stableSourceNameIsAllowed(name) else { throw Failure.unsafeArtifact(name) }
-      _ = try cloneRegularFile(
-        source,
-        to: backup.appending(path: name))
-    }
-    return snapshot
   }
 
   /// Copies an already verified stable directory into an empty
