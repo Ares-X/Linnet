@@ -5,8 +5,8 @@ Installer 签名，也不经过 Apple 公证；App 内的 Host、Settings、动�
 使用个人通用自签 CMS 证书 `Ares-X Code Signing` 与 hardened runtime。当前证书
 SHA-1 为 `066AF413DC67F84BD8C2EA06B5CF0BAA14E5CAFD`，SHA-256 为
 `e39f468d1dd2735ca8221e703999659c8f53efbab66408edfd310ecf02477104`；它不等同于
-Apple Developer ID 或公证。0.1.27 更换了签名 leaf，0.1.26 及更早版本必须手动用
-0.1.27 完整安装包覆盖安装一次，之后才能使用正常 Core 在线更新。首次使用仍需按
+Apple Developer ID 或公证。0.1.27 更换了签名 leaf，0.1.26 及更早版本须手动用
+当前正式版的完整安装包覆盖安装一次，之后可使用 Core 在线更新。首次使用仍需按
 macOS 提示手动确认；Release 提供源码标签、文件清单和 SHA-256 供核对。
 
 ## 用户信任边界
@@ -193,8 +193,8 @@ macOS Action 生成新候选。`v<VERSION>` 只标识公开版本；data seed、
 把已有序号重新编号，或允许同一序号对应不同内容。Catalog 的词包快照序号遵循
 相同的顺序规则，Core-only 变化不推进词包序号。
 
-Core 更新只接受当前统一个人 CMS 身份。0.1.26 及更早版本由旧 leaf 签名，必须先用
-0.1.27 完整安装包覆盖安装一次；Complete 保留既有个人数据和输入源状态，此后 Core
+Core 更新只接受当前统一个人 CMS 身份。0.1.26 及更早版本由旧 leaf 签名，须先用
+当前正式版的完整安装包覆盖安装一次；Complete 保留既有个人数据和输入源状态，此后 Core
 在线更新恢复可用。
 Complete 在实际写入边界验证新 App 的签名与目标字节，并保留既有 TIS 状态和个人数据；
 旧 App 损坏或使用旧证书不妨碍修复。签名身份变化需验收旧版覆盖安装与首次安装。

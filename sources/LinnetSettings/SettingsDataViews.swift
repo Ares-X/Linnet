@@ -21,18 +21,10 @@ extension DataTabView {
         ProgressView()
           .controlSize(.small)
           .accessibilityLabel("Sync learned words with iCloud Drive")
-      } else if let location = model.cloudSyncLocation {
-        LabeledContent("Location") {
-          Text(verbatim: location.displayName)
-        }
-      } else if model.cloudSyncEnabled {
-        Text("iCloud Drive is unavailable. Check iCloud Drive in System Settings.")
-          .font(.caption)
-          .foregroundStyle(.secondary)
       } else {
-        Text("Linnet always uses iCloud Drive/Linnet; no folder selection is required.")
-          .font(.caption)
-          .foregroundStyle(.secondary)
+        LabeledContent("Location") {
+          Text(verbatim: LinnetCloudSyncLocation.displayName)
+        }
       }
 
       Text(
@@ -71,19 +63,21 @@ extension DataTabView {
 
       HStack {
         Button("Sync Learning Now") { model.synchronizeLearningNow() }
-          .disabled(!model.cloudSyncEnabled || model.cloudSyncLocation == nil || model.operationActive || model.cloudSyncPreparing)
+          .disabled(!model.cloudSyncEnabled || model.operationActive || model.cloudSyncPreparing)
         Button("Upload Recovery Backup…") {
           Task { await model.uploadCloudBackupArchive() }
         }
-        .disabled(model.operationActive || model.portableInspectionActive || model.cloudSyncPreparing)
-        Button("Review Recovery Backup…") {
-          Task {
-            pendingPortableImport = await model.inspectCloudBackupArchive()
+        .disabled(model.operationActive || model.cloudSyncPreparing)
+        Menu("Review Recovery Backup…") {
+          Button("Review Latest Backup…", action: reviewLatestCloudRecovery)
+          Button("Choose Backup…") {
+            model.listCloudRecoverySnapshots { cloudRecoveryHistory = .init(snapshots: $0) }
           }
+        } primaryAction: {
+          reviewLatestCloudRecovery()
         }
         .disabled(
-          !model.configuration.canPersist || model.operationActive
-            || model.portableInspectionActive || model.cloudSyncPreparing)
+          !model.configuration.canPersist || model.operationActive || model.cloudSyncPreparing)
       }
       Text(
         "Recovery backups are saved manually, even when learning sync is off. They also include custom words, disabled words, and Text Expander entries; enabling learning sync does not save them automatically."
@@ -96,6 +90,16 @@ extension DataTabView {
       .font(.caption2)
       .foregroundStyle(.secondary)
     }
+  }
+
+  private func reviewLatestCloudRecovery() {
+    model.inspectCloudBackupArchive { pendingPortableImport = $0 }
+  }
+
+  func reviewConfirmedCloudRecovery() {
+    guard let snapshot = confirmedCloudRecovery else { return }
+    confirmedCloudRecovery = nil
+    model.inspectCloudBackupArchive(snapshot: snapshot) { pendingPortableImport = $0 }
   }
 
   var versionSection: some View {
@@ -811,5 +815,45 @@ private func backupColor(_ state: LinnetBackupStore.BackupState) -> Color {
   case .verified: .green
   case .incomplete: .orange
   case .corrupt: .red
+  }
+}
+
+struct CloudRecoveryHistory: Identifiable {
+  let id = UUID()
+  let snapshots: [LinnetCloudRecoveryArchive.Snapshot]
+}
+
+struct CloudRecoveryHistorySheet: View {
+  @Environment(\.dismiss) private var dismiss
+  @State private var selection: String?
+  let snapshots: [LinnetCloudRecoveryArchive.Snapshot]
+  let review: (LinnetCloudRecoveryArchive.Snapshot) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Recovery Backups").font(.headline)
+      List(snapshots, selection: $selection) { snapshot in
+        HStack {
+          Text(snapshot.createdAt, format: .dateTime.year().month().day().hour().minute().second())
+          Spacer()
+          Text(verbatim: String(snapshot.operationID.uuidString.prefix(8)))
+            .font(.caption.monospaced())
+            .foregroundStyle(.secondary)
+        }
+        .tag(snapshot.id)
+      }
+      HStack {
+        Spacer()
+        Button("Cancel", role: .cancel) { dismiss() }
+          .keyboardShortcut(.cancelAction)
+        Button("Review Backup") {
+          if let snapshot = snapshots.first(where: { $0.id == selection }) { review(snapshot) }
+        }
+        .keyboardShortcut(.defaultAction)
+        .disabled(selection == nil)
+      }
+    }
+    .padding(16)
+    .frame(minWidth: 420, minHeight: 280)
   }
 }

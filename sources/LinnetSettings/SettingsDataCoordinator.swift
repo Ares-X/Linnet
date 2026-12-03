@@ -333,10 +333,21 @@ extension SettingsDataCoordinator {
     try LinnetCloudSyncLocation.productLocation()
   }
 
+  func cloudRecoverySnapshots(in cloudFolder: URL) throws -> [LinnetCloudRecoveryArchive.Snapshot] {
+    do {
+      return try LinnetCloudRecoveryArchive.snapshots(in: cloudFolder)
+    } catch is CancellationError {
+      throw Failure.cancelled
+    } catch LinnetCloudRecoveryArchive.Failure.cloudItemUnavailable(_) {
+      throw Failure.unavailable
+    }
+  }
+
   /// Cloud recovery reconstruction can invoke rsync and read a full archive;
   /// it stays on this coordinator actor rather than the Settings main actor.
   func inspectCloudRecovery(
-    in cloudFolder: URL
+    in cloudFolder: URL,
+    snapshot: LinnetCloudRecoveryArchive.Snapshot? = nil
   ) throws -> PortableImportCandidate? {
     guard !Task.isCancelled else { throw Failure.cancelled }
     let scratch = fileManager.temporaryDirectory.appending(
@@ -344,10 +355,12 @@ extension SettingsDataCoordinator {
     try fileManager.createDirectory(at: scratch, withIntermediateDirectories: false)
     defer { try? fileManager.removeItem(at: scratch) }
     do {
-      guard let materialized = try LinnetCloudRecoveryArchive.materializeLatest(
-        in: cloudFolder, workspace: scratch)
+      guard let materialized = try LinnetCloudRecoveryArchive.materialize(
+        in: cloudFolder, workspace: scratch, snapshot: snapshot)
       else { return nil }
       return try inspectPortable(materialized)
+    } catch is CancellationError {
+      throw Failure.cancelled
     } catch LinnetCloudRecoveryArchive.Failure.cloudItemUnavailable(_) {
       throw Failure.unavailable
     }

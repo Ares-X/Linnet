@@ -41,7 +41,8 @@ local function is_chinese_only(text)
         if not (
             (cp >= 0x4E00 and cp <= 0x9FFF) or -- CJK Unified Ideographs
             (cp >= 0x3400 and cp <= 0x4DBF) or -- CJK Ext-A
-            (cp >= 0x20000 and cp <= 0x2EBEF)  -- CJK Ext-B~G
+            (cp >= 0x20000 and cp <= 0x2EBEF) or -- CJK Ext-B~F
+            (cp >= 0x30000 and cp <= 0x3134F)    -- CJK Ext-G
         ) then
             return false
         end

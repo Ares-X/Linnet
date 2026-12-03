@@ -538,6 +538,23 @@ struct LinnetSettingsDownloadTransportTests {
         from: artifact(bytes: 4).url, expectedBytes: 4, to: totalDestination)
     }
     try assertUnpublished(totalDestination, root: root, label: "total timeout")
+
+    let lateHeaderDestination = root.appending(path: "late-header.linnetpack")
+    let lateHeaderGeneration = StubURLProtocol.install([
+      .delay(0.4), .response(headers: ["Content-Length": "4"]), .suspend,
+    ])
+    try await expectTimeout(generation: lateHeaderGeneration) {
+      try await transport(policy: total).downloadArtifact(
+        from: artifact(bytes: 4).url, expectedBytes: 4, to: lateHeaderDestination)
+    }
+    try assertUnpublished(lateHeaderDestination, root: root, label: "late response headers")
+
+    let retryBody = Data("pack".utf8)
+    try await pack(
+      retryBody, destination: lateHeaderDestination,
+      .response(headers: ["Content-Length": "4"]), .data(retryBody), .finish)
+    try require(try Data(contentsOf: lateHeaderDestination) == retryBody,
+      "new download must publish after a transport timeout")
   }
 
   private static let catalogURL = URL(
@@ -833,6 +850,7 @@ private final class StubURLProtocol: URLProtocol, @unchecked Sendable {
     case nonHTTPResponse
     case data(Data)
     case delayedData(Data, TimeInterval)
+    case delay(TimeInterval)
     case suspend
     case redirect(URL)
     case finish
@@ -951,6 +969,9 @@ private final class StubURLProtocol: URLProtocol, @unchecked Sendable {
             cacheStoragePolicy: .notAllowed)
         case .data(let data), .delayedData(let data, _):
           self.client?.urlProtocol(self, didLoad: data)
+        case .delay(let interval):
+          self.deliver(events, at: index + 1, delay: interval)
+          return
         case .suspend:
           Self.stateLock.lock()
           Self.suspended = { [weak self] in

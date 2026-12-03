@@ -246,18 +246,24 @@ project_learning_policy enhanced
 deploy enhanced
 assert_setting true true
 assert_userdb_excludes \
-  enhanced-initial-userdb 云杉码 霜河栈 雪松栈 "${sentinel_word}"
+  enhanced-initial-userdb 云杉码 𰻞码 霜河栈 雪松栈 "${sentinel_word}"
 run_probe enhanced-learn <<'EOF'
 learn 云杉码 yunshanma 云杉 码
 list yunshanma
+learn 𰻞码 biangma 𰻞 码
+list biangma
 EOF
 rg -Fq $'LEARN_COMMIT\t云杉码' "${work_root}/enhanced-learn.out"
 contains_candidate "${work_root}/enhanced-learn.out" yunshanma 云杉码
+rg -Fq $'LEARN_COMMIT\t𰻞码' "${work_root}/enhanced-learn.out"
+contains_candidate "${work_root}/enhanced-learn.out" biangma 𰻞码
 export_userdb "${work_root}/enhanced-userdb.txt"
-userdb_contains_word "${work_root}/enhanced-userdb.txt" 云杉码 || {
-  echo "verify_chinese_learning_policy: enhanced policy did not write 云杉码" >&2
-  exit 1
-}
+for learned_word in 云杉码 𰻞码; do
+  userdb_contains_word "${work_root}/enhanced-userdb.txt" "${learned_word}" || {
+    echo "verify_chinese_learning_policy: enhanced policy did not write ${learned_word}" >&2
+    exit 1
+  }
+done
 verify_selection_identity
 seed_userdb_sentinel
 

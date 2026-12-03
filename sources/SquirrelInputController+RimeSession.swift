@@ -100,14 +100,11 @@ extension SquirrelInputController {
   /// Recreates an invalid Rime session and restores only its presentation
   /// projection. Physical modifier state remains owned by macOS and Rime.
   func ensureReadySession(for expectedClient: IMKTextInput) -> Bool {
-    let recoveredSession = !sessionIsCurrent()
-    if recoveredSession {
-      retireSessionLease()
-      createSession(client: expectedClient)
-    }
-    guard sessionIsCurrent() else { return false }
-    if recoveredSession,
-      !synchronizeRecoveredInputMode() {
+    if sessionIsCurrent() { return true }
+    retireSessionLease()
+    createSession(client: expectedClient)
+    guard synchronizeRecoveredInputMode() else {
+      destroySession()
       return false
     }
     return true

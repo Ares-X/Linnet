@@ -264,6 +264,37 @@ struct SettingsSessionStateTests {
       session.externalPersonalConflict?.revision == "r2"
     else { fail("an external observation did not preserve a dirty draft") }
 
+    var latest = session
+    let newer = snapshot("Newer remote", revision: "r3")
+    guard latest.observePersonal(newer) == .conflict,
+      latest.externalPersonalConflict?.revision == "r3", latest.personalDraft == local
+    else { fail("a newer external snapshot did not replace an older conflict") }
+
+    var both = session
+    both.documentDraft.input.traditionalChinese = true
+    var remoteDocument = LinnetSettingsDocument.default
+    remoteDocument.appearance.fontPoint += 1
+    guard both.observeDocument(documentSnapshot(remoteDocument, revision: "d1")) == .conflict
+    else { fail("a document observation did not preserve its dirty draft") }
+    let localDocument = both.documentDraft
+
+    var documentReturned = both
+    guard documentReturned.observeDocument(documentSnapshot(.default)) == .unchanged,
+      documentReturned.externalDocumentConflict == nil,
+      documentReturned.externalPersonalConflict?.revision == "r2",
+      documentReturned.documentBaselineRevision == "d0",
+      documentReturned.documentDraft == localDocument, !documentReturned.canPersist
+    else { fail("a document return to baseline did not clear only its own conflict") }
+
+    guard both.observePersonal(baseline) == .unchanged,
+      both.externalPersonalConflict == nil, both.externalDocumentConflict?.revision == "d1",
+      both.personalBaselineRevision == "r1", both.personalDraft == local, !both.canPersist,
+      both.observeDocument(documentSnapshot(.default)) == .unchanged,
+      !both.hasExternalConflict, both.canPersist, both.documentDraft == localDocument,
+      both.makePersonalTicket()?.baselineRevision == "r1",
+      both.makeDocumentTicket()?.baselineRevision == "d0"
+    else { fail("returning to both baselines did not unblock persistence of the original drafts") }
+
     var reloaded = session
     guard reloaded.resolveExternalConflictByReloading(),
       reloaded.personalDraft == remote.data,

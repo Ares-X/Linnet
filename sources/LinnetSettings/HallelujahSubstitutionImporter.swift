@@ -255,10 +255,13 @@ extension HallelujahSubstitutionImporter {
       row += 1
 
       try control.checkpoint()
-      let key = try text(statement, column: 0, row: row)
+      let sourceTrigger = "x;" + (try text(statement, column: 0, row: row))
       let value = try text(statement, column: 1, row: row)
-      guard let trigger = normalizeTrigger(key) else { throw Failure.invalidTrigger(row: row) }
+      guard LinnetPersonalDataStore.isValidExpansionTrigger(sourceTrigger) else {
+        throw Failure.invalidTrigger(row: row)
+      }
       try validateValue(value, row: row)
+      let trigger = sourceTrigger.lowercased()
       let entry = Entry(trigger: trigger, value: value, weight: nil)
       if entries[trigger] == nil { entries[trigger] = entry }
     }
@@ -331,20 +334,6 @@ extension HallelujahSubstitutionImporter {
     guard let bytes = sqlite3_column_text(statement, column) else { return nil }
     let count = Int(sqlite3_column_bytes(statement, column))
     return String(bytes: UnsafeBufferPointer(start: bytes, count: count), encoding: .utf8)
-  }
-
-  private static func normalizeTrigger(_ key: String) -> String? {
-    guard !key.isEmpty else { return nil }
-    var normalized: [UInt8] = []
-    for byte in key.utf8 {
-      switch byte {
-      case 65...90: normalized.append(byte + 32)
-      case 97...122, 48...57, 45, 95: normalized.append(byte)
-      default: return nil
-      }
-    }
-    guard let suffix = String(bytes: normalized, encoding: .utf8) else { return nil }
-    return "x;" + suffix
   }
 
   private static func validateValue(_ value: String, row: Int) throws {
@@ -457,12 +446,12 @@ extension HallelujahSubstitutionImporter {
     }
     let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
     guard [2, 3].contains(fields.count),
-      !fields[0].isEmpty, fields[1].hasPrefix("x;"),
-      let trigger = normalizeTrigger(String(fields[1].dropFirst(2)))
+      !fields[0].isEmpty, LinnetPersonalDataStore.isValidExpansionTrigger(fields[1])
     else {
       throw Failure.invalidExistingTable(line: lineNumber)
     }
     try validateValue(fields[0], row: lineNumber)
+    let trigger = fields[1]
     guard accumulator.entries[trigger] == nil else {
       throw Failure.duplicateExistingTrigger(trigger)
     }

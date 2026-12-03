@@ -695,6 +695,8 @@ struct DataTabView: View {
   @Binding var pendingRestore: LinnetBackupStore.BackupRecord?
   @Binding var pendingBackupRemoval: LinnetBackupStore.BackupRecord?
   @Binding var pendingLegacyImport: SettingsDataCoordinator.LegacyImportCandidate?
+  @State var cloudRecoveryHistory: CloudRecoveryHistory?
+  @State var confirmedCloudRecovery: LinnetCloudRecoveryArchive.Snapshot?
 
   var body: some View {
     LinnetSettingsPage(
@@ -734,6 +736,12 @@ struct DataTabView: View {
           .accessibilityIdentifier("settings.data.diagnosticsDisclosure")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+      }
+    }
+    .sheet(item: $cloudRecoveryHistory, onDismiss: reviewConfirmedCloudRecovery) { history in
+      CloudRecoveryHistorySheet(snapshots: history.snapshots) { snapshot in
+        confirmedCloudRecovery = snapshot
+        cloudRecoveryHistory = nil
       }
     }
   }
@@ -846,13 +854,9 @@ struct DataTabView: View {
               || model.operationActive)
         Button("Import…") {
           guard let source = model.choosePortableImportSource(locale: locale) else { return }
-          Task {
-            pendingPortableImport = await model.inspectPortableImport(source)
-          }
+          model.inspectPortableImport(source) { pendingPortableImport = $0 }
         }
-          .disabled(
-            !model.configuration.canPersist || model.operationActive
-              || model.portableInspectionActive)
+          .disabled(!model.configuration.canPersist || model.operationActive)
         Spacer()
         Button("Open Data Folder") { model.openDataFolder() }
           .disabled(!model.dataServicesAvailable)

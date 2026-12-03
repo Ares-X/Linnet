@@ -16,7 +16,8 @@ struct LinnetBackupStoreTests {
       try testCloneIsolation(root: root)
       try testPortableCodec()
       try testLiteralPersonalBackup(root: root.appending(path: "literal-personal-backup"))
-      try testCloudRecoveryArchive(root: root.appending(path: "cloud-recovery", directoryHint: .isDirectory))
+      try await testCloudRecoveryArchive(root: root.appending(path: "cloud-recovery", directoryHint: .isDirectory))
+      try testForkedCloudRecovery(root: root.appending(path: "forked-cloud-recovery"))
       try testCloudRecoveryIntermediateCleanup(
         root: root.appending(path: "cloud-recovery-cleanup", directoryHint: .isDirectory))
       try testBackupHistory(root: root)
@@ -140,7 +141,7 @@ struct LinnetBackupStoreTests {
     }
   }
 
-  private static func testCloudRecoveryArchive(root: URL) throws {
+  private static func testCloudRecoveryArchive(root: URL) async throws {
     let fileManager = FileManager.default
     try makeDirectory(root)
     defer { try? fileManager.removeItem(at: root) }
@@ -168,7 +169,7 @@ struct LinnetBackupStoreTests {
     let fileProviderWorkspace = root.appending(
       path: "file-provider-inspect", directoryHint: .isDirectory)
     try makeDirectory(fileProviderWorkspace)
-    guard let fileProviderMaterialized = try LinnetCloudRecoveryArchive.materializeLatest(
+    guard let fileProviderMaterialized = try LinnetCloudRecoveryArchive.materialize(
       in: root, workspace: fileProviderWorkspace),
       try Data(contentsOf: fileProviderMaterialized) == first
     else {
@@ -230,7 +231,7 @@ struct LinnetBackupStoreTests {
     try JSONSerialization.data(withJSONObject: headDocument).write(to: newestHead)
     let longWorkspace = root.appending(path: "long-history")
     try makeDirectory(longWorkspace)
-    guard let longResult = try LinnetCloudRecoveryArchive.materializeLatest(
+    guard let longResult = try LinnetCloudRecoveryArchive.materialize(
       in: root, workspace: longWorkspace), try Data(contentsOf: longResult) == changed else {
       fail("valid recovery history beyond 1024 steps was rejected")
     }
@@ -241,6 +242,27 @@ struct LinnetBackupStoreTests {
       try Data(contentsOf: publishedPayload) == first else {
       fail("long recovery retained consumed generations or changed the original base")
     }
+    let cancelledWorkspace = root.appending(path: "cancelled-history")
+    try makeDirectory(cancelledWorkspace)
+    let cancelledReview = Task.detached {
+      try LinnetCloudRecoveryArchive.materialize(in: root, workspace: cancelledWorkspace)
+    }
+    let cancellationDeadline = Date().addingTimeInterval(5)
+    while try fileManager.contentsOfDirectory(
+      at: cancelledWorkspace, includingPropertiesForKeys: nil).isEmpty,
+      Date() < cancellationDeadline {
+      try await Task.sleep(nanoseconds: 1_000_000)
+    }
+    cancelledReview.cancel()
+    do {
+      _ = try await cancelledReview.value
+      fail("a cancelled recovery tried an older head or returned an archive")
+    } catch is CancellationError {}
+    guard try fileManager.contentsOfDirectory(
+      at: cancelledWorkspace, includingPropertiesForKeys: nil).isEmpty,
+      try Data(contentsOf: publishedPayload) == first else {
+      fail("cancelled recovery retained workspace data or changed its cloud base")
+    }
     try originalHead.write(to: newestHead)
     try fileManager.removeItem(at: longWorkspace)
     let direct = root.appending(path: "direct-delta", directoryHint: .isDirectory)
@@ -250,7 +272,7 @@ struct LinnetBackupStoreTests {
     }
     let inspect = root.appending(path: "inspect", directoryHint: .isDirectory)
     try makeDirectory(inspect)
-    let materialized = try LinnetCloudRecoveryArchive.materializeLatest(in: root, workspace: inspect)
+    let materialized = try LinnetCloudRecoveryArchive.materialize(in: root, workspace: inspect)
     guard let materialized else { fail("cloud recovery chain did not materialize") }
     let reconstructed = try Data(contentsOf: materialized)
     guard reconstructed == changed else {
@@ -264,7 +286,7 @@ struct LinnetBackupStoreTests {
     for delta in deltas { try fileManager.removeItem(at: delta) }
     let fallbackWorkspace = root.appending(path: "fallback", directoryHint: .isDirectory)
     try makeDirectory(fallbackWorkspace)
-    let fallback = try LinnetCloudRecoveryArchive.materializeLatest(
+    let fallback = try LinnetCloudRecoveryArchive.materialize(
       in: root, workspace: fallbackWorkspace)
     guard let fallback, try Data(contentsOf: fallback) == first else {
       fail("a broken latest chain blocked a valid older recovery head")
@@ -286,6 +308,76 @@ struct LinnetBackupStoreTests {
       let metadata = try JSONSerialization.jsonObject(with: Data(contentsOf: head)) as? [String: Any],
       let deltas = metadata["deltas"] as? [Any], deltas.isEmpty else {
       fail("recovery publication did not start a fresh baseline")
+    }
+  }
+
+  private static func testForkedCloudRecovery(root: URL) throws {
+    let fileManager = FileManager.default
+    defer { try? fileManager.removeItem(at: root) }
+    let firstMac = root.appending(path: "first")
+    let secondMac = root.appending(path: "second")
+    try makeDirectory(firstMac)
+    try makeDirectory(secondMac)
+
+    func archive(_ name: String) throws -> Data {
+      try LinnetBackupStore.encodePortable(
+        personalData: .init(
+          customWords: [.init(value: name, code: name)], disabledWords: [], expansions: []),
+        learning: [:], categories: [.customWords],
+        createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+        appVersion: "1.0.0", dataVersion: "fixture")
+    }
+    let base = try archive("base")
+    let firstChanges = try archive("first")
+    let secondChanges = try archive("second")
+    _ = try LinnetCloudRecoveryArchive.publish(portable: base, in: firstMac)
+    let firstRoot = LinnetCloudRecoveryArchive.root(in: firstMac)
+    let secondRoot = LinnetCloudRecoveryArchive.root(in: secondMac)
+    try fileManager.copyItem(at: firstRoot, to: secondRoot)
+
+    // Each Mac appends independently while it still sees only the shared base.
+    _ = try LinnetCloudRecoveryArchive.publish(portable: firstChanges, in: firstMac)
+    _ = try LinnetCloudRecoveryArchive.publish(portable: secondChanges, in: secondMac)
+    for name in ["heads", "deltas"] {
+      let destination = firstRoot.appending(path: name)
+      for file in try fileManager.contentsOfDirectory(
+        at: secondRoot.appending(path: name), includingPropertiesForKeys: nil
+      ) {
+        let mergedObject = destination.appending(path: file.lastPathComponent)
+        if !fileManager.fileExists(atPath: mergedObject.path) {
+          try fileManager.copyItem(at: file, to: mergedObject)
+        }
+      }
+    }
+
+    let snapshots = try LinnetCloudRecoveryArchive.snapshots(in: firstMac)
+    guard snapshots.count == 3 else {
+      fail("the shared base and both independently uploaded heads did not survive")
+    }
+    let workspace = root.appending(path: "inspect")
+    try makeDirectory(workspace)
+    func selectedArchive(_ snapshot: LinnetCloudRecoveryArchive.Snapshot? = nil) throws -> Data {
+      guard let file = try LinnetCloudRecoveryArchive.materialize(
+        in: firstMac, workspace: workspace, snapshot: snapshot)
+      else { fail("recovery choice did not materialize an archive") }
+      return try Data(contentsOf: file)
+    }
+    let selected = try snapshots.map { try selectedArchive($0) }
+    guard Set(selected) == [base, firstChanges, secondChanges],
+      try selectedArchive() == selected[0]
+    else {
+      fail("explicit choice did not recover both branches or changed the latest default")
+    }
+
+    // An explicitly selected head becoming unavailable must not import another.
+    let heads = firstRoot.appending(path: "heads")
+    try fileManager.removeItem(at: heads.appending(path: snapshots[1].id))
+    do {
+      _ = try selectedArchive(snapshots[1])
+      fail("a removed selection fell back to a different recovery snapshot")
+    } catch LinnetCloudRecoveryArchive.Failure.invalid(_) {}
+    guard try selectedArchive() == selected[0] else {
+      fail("an unsuccessful explicit review changed the latest recovery")
     }
   }
 
@@ -324,7 +416,7 @@ struct LinnetBackupStoreTests {
     }
     let workspace = root.appending(path: "fallback", directoryHint: .isDirectory)
     try makeDirectory(workspace)
-    guard let result = try LinnetCloudRecoveryArchive.materializeLatest(
+    guard let result = try LinnetCloudRecoveryArchive.materialize(
       in: root, workspace: workspace), try Data(contentsOf: result) == payloads[1] else {
       fail("corrupt middle delta blocked the last valid older head")
     }
@@ -498,6 +590,30 @@ struct LinnetBackupStoreTests {
     )
     expectFailure(.invalidHash("customWords")) {
       _ = try LinnetBackupStore.decodePortable(try encode(corrupt))
+    }
+    let invalidKeys: [(LinnetBackupStore.Category, String)] = [
+      (.customWords, "rime duo\n"),
+      (.textExpander, "x;Exported\r\n"),
+    ]
+    for (category, key) in invalidKeys {
+      let rows = [LinnetBackupStore.PortableRow(value: "Linnet", key: key)]
+      let malformed = LinnetBackupStore.PortableArchive(
+        formatVersion: archive.formatVersion,
+        createdAt: archive.createdAt,
+        appVersion: archive.appVersion,
+        dataVersion: archive.dataVersion,
+        categories: [category],
+        personal: [.init(
+          category: category,
+          rowCount: rows.count,
+          sha256: LinnetBackupStore.sha256(try LinnetBackupStore.encoder().encode(rows)),
+          rows: rows
+        )],
+        learning: []
+      )
+      expectFailure(.invalidDocument("personal data")) {
+        _ = try LinnetBackupStore.decodePortable(try encode(malformed))
+      }
     }
     let unsupported = LinnetBackupStore.PortableArchive(
       formatVersion: 99,

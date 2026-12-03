@@ -549,6 +549,7 @@ struct SettingsDataCoordinatorTests {
       let sourceHash = try sha256(database)
 
       let requestOrder = RequestOrderHarness()
+      let forcePersonalRollback = fixtureRoot.appending(path: "force-personal-rollback")
       let transactionRequester = FixtureTransactionRequester { request, timeout, _ in
         requestOrder.recordRequest(request, timeout: timeout)
         let isTransactionTerminal =
@@ -596,6 +597,12 @@ struct SettingsDataCoordinatorTests {
         case .activate:
           guard let candidate = request.candidate, swap(live, candidate) else {
             return reply(.failed, "fixture swap failed", request: request)
+          }
+          if FileManager.default.fileExists(atPath: forcePersonalRollback.path) {
+            guard swap(live, candidate) else {
+              return reply(.failed, "fixture rollback failed", request: request)
+            }
+            return reply(.rolledBack, "fixture rolled back personal data", request: request)
           }
           return reply(.activated, "fixture activated", request: request)
         case .activateLanguage:
@@ -947,7 +954,7 @@ struct SettingsDataCoordinatorTests {
       }
 
       let mergeFailureSentinel = Data(
-        "# Rime table\n# coding: utf-8\none\tx;Key\ntwo\tx;key\n".utf8)
+        "#@/linnet_hallelujah_fingerprint\tinvalid\none\tx;Key\ntwo\tx;key\n".utf8)
       let mergeFailureTable = live.appending(path: LinnetPersonalDataStore.expansionsFile)
       try mergeFailureSentinel.write(to: mergeFailureTable)
       let mergeFailureTransactions = Set(
@@ -963,9 +970,9 @@ struct SettingsDataCoordinatorTests {
       requestOrder.releaseDelayedPauseTerminal()
       do {
         _ = try await mergeFailureTask.value
-        fail("a duplicate normalized destination passed Hallelujah merge")
+        fail("an invalid import fingerprint passed Hallelujah merge")
       } catch SettingsDataCoordinator.Failure.invalidOperation(let detail) {
-        guard detail.contains("Hallelujah") else {
+        guard detail.contains("Hallelujah"), detail.contains("invalidExistingTable") else {
           fail("post-pause Hallelujah merge lost its typed failure")
         }
       }
@@ -976,7 +983,7 @@ struct SettingsDataCoordinatorTests {
         Set(try fileManager.contentsOfDirectory(atPath: registry.transactionsDirectory.path))
           == mergeFailureTransactions
       else { fail("failed Hallelujah merge did not restore Host and preserve live bytes") }
-      try fileManager.removeItem(at: mergeFailureTable)
+      try Data("one\tx;Key\ntwo\tx;key\n".utf8).write(to: mergeFailureTable)
 
       guard let legacyCandidate = try await coordinator.inspectLegacy(
         hallelujahDatabase: database, legacyUserDirectory: legacy),
@@ -1727,7 +1734,14 @@ struct SettingsDataCoordinatorTests {
       _ = try LinnetCloudRecoveryArchive.publish(
         portable: portableData, in: cloudRecovery)
       let cloudCandidate = try await coordinator.inspectCloudRecovery(in: cloudRecovery)
+      let cloudSnapshots = try await coordinator.cloudRecoverySnapshots(in: cloudRecovery)
+      guard let cloudSnapshot = cloudSnapshots.first else {
+        fail("cloud backup did not supply its selectable head")
+      }
+      let selectedCandidate = try await coordinator.inspectCloudRecovery(
+        in: cloudRecovery, snapshot: cloudSnapshot)
       guard cloudCandidate?.archive == portableCandidate.archive,
+        selectedCandidate?.archive == portableCandidate.archive,
         try Data(contentsOf: invalidLearningDirectory) == invalidLearningContents
       else {
         fail("cloud recovery inspection did not use the validated portable archive")
@@ -1812,6 +1826,22 @@ struct SettingsDataCoordinatorTests {
 
       try await verifyShippedV3BackupRestore(
         coordinator: coordinator, live: live, fixtureRoot: fixtureRoot)
+
+      // The original conversion is actually filtered in real Rime. Staging
+      // must still allow learning clear and restoration with that preference.
+      try verifyNihaoVisibility(true, live: live, shared: registry.activeSharedDataDirectory)
+      let blockedPersonal = LinnetPersonalData(
+        customWords: restored.personalSnapshot.data.customWords,
+        disabledWordRows: restored.personalSnapshot.data.disabledWords + [.init(value: "你好")],
+        expansions: restored.personalSnapshot.data.expansions)
+      let blockedApply = try await coordinator.run(.applyConfiguration(
+        personal: blockedPersonal, document: restoredDocument.document,
+        basePersonalRevision: restored.personalSnapshot.revision,
+        baseDocumentRevision: restoredDocument.revision))
+      try verifyNihaoVisibility(false, live: live, shared: registry.activeSharedDataDirectory)
+      try await verifyUnparseableSourceRecovery(
+        coordinator: coordinator, registry: registry, personal: blockedApply.personalSnapshot,
+        fixtureRoot: fixtureRoot, forceRollback: forcePersonalRollback)
 
       // Two independent Settings actors can prepare different pack kinds from
       // the same live revision. Only the first may publish; the second must be
@@ -2063,10 +2093,13 @@ struct SettingsDataCoordinatorTests {
       !FileManager.default.fileExists(
         atPath: live.appending(path: "linnet_custom_words.userdb").path
       ),
-      try String(
-        contentsOf: live.appending(path: LinnetPersonalDataStore.expansionsFile),
-        encoding: .utf8
-      ).contains("be right back\tx;brb"),
+      try LinnetPersonalDataStore.snapshot(from: live).data.expansions.map({
+        "\($0.value)\t\($0.trigger)"
+      }) == [
+        "one\tx;Key",
+        "be right back\tx;brb",
+        "two\tx;key",
+      ],
       try exportContains(
         "linnet_zh", row: "你好\tni hao", directory: live, fixtureRoot: fixtureRoot
       ),
@@ -2605,6 +2638,105 @@ struct SettingsDataCoordinatorTests {
         "linnet_en", row: "hello\thello", directory: live, fixtureRoot: fixtureRoot)
     else { fail("shipped v3 backup restore lost stable/learning data or rewrote its source") }
     print("Legacy backup v3 native restore: PASS")
+  }
+
+  private static func verifyNihaoVisibility(_ visible: Bool, live: URL, shared: URL) throws {
+    let api = rime_get_api_stdbool().pointee
+    let activeBuild = shared.appending(path: "build")
+    let userBuild = live.appending(path: "build")
+    shared.path.withCString { sharedPath in
+      live.path.withCString { userPath in
+        activeBuild.path.withCString { prebuiltPath in
+          userBuild.path.withCString { stagingPath in
+            var traits = RimeTraits()
+            traits.data_size = Int32(MemoryLayout<RimeTraits>.size - MemoryLayout<Int32>.size)
+            traits.shared_data_dir = sharedPath
+            traits.user_data_dir = userPath
+            traits.prebuilt_data_dir = prebuiltPath
+            traits.staging_dir = stagingPath
+            traits.min_log_level = 3
+            api.setup(&traits)
+          }
+        }
+      }
+    }
+    api.initialize(nil)
+    defer { api.finalize() }
+    // The fixture Host exchanges the Apply candidate. A real Host compiles
+    // disabled-word configuration after that exchange before it takes input.
+    if api.start_maintenance(false) { api.join_maintenance_thread() }
+    for (schema, input) in [("linnet_zh_pinyin", "nihao"), ("linnet_zh", "nihk")] {
+      let session = api.create_session()
+      guard session != 0 else { fail("native fixture did not create a session for \(schema)") }
+      defer { _ = api.destroy_session(session) }
+      guard schema.withCString({ api.select_schema(session, $0) }),
+        input.withCString({ api.simulate_key_sequence(session, $0) })
+      else { fail("native fixture did not handle \(input) under \(schema)") }
+      var context = RimeContext_stdbool()
+      context.data_size = Int32(MemoryLayout<RimeContext_stdbool>.size - MemoryLayout<Int32>.size)
+      guard api.get_context(session, &context) else { fail("native fixture did not get context") }
+      defer { _ = api.free_context(&context) }
+      let candidates = (0..<Int(context.menu.num_candidates)).compactMap { index in
+        context.menu.candidates.map { String(cString: $0[index].text) }
+      }
+      guard context.composition.length > 0, candidates.contains("你好") == visible else {
+        fail("native \(schema) expected 你好 visible=\(visible); candidates=\(candidates)")
+      }
+    }
+  }
+
+  private static func verifyUnparseableSourceRecovery(
+    coordinator: SettingsDataCoordinator,
+    registry: LinnetDataRegistry,
+    personal: LinnetPersonalDataStore.Snapshot,
+    fixtureRoot: URL,
+    forceRollback: URL
+  ) async throws {
+    let live = registry.userDataDirectory
+    let chineseState = try rawDictionaryState("linnet_zh", directory: live)
+    let englishState = try rawDictionaryState("linnet_en", directory: live)
+    let clear = try await coordinator.run(.clearLearning([.english]))
+    guard let source = clear.backupDirectory,
+      clear.personalSnapshot.revision == personal.revision,
+      try !exportContains(
+        "linnet_en", row: "hello\thello", directory: live, fixtureRoot: fixtureRoot)
+    else { fail("clearing English with a disabled conversion changed the user's settings or failed") }
+    try verifyRawDictionary(
+      "linnet_zh", expected: chineseState, directory: live, operation: "clear English with disabled word")
+    let manifest = try LinnetBackupStore.verifyBackup(at: source)
+    let damaged = Data("invalid row without a code\n".utf8)
+    let personalFile = live.appending(path: LinnetPersonalDataStore.customWordsFile)
+    try damaged.write(to: personalFile, options: .atomic)
+
+    try Data().write(to: forceRollback)
+    do {
+      _ = try await coordinator.run(.restoreBackup(source))
+      fail("restore reported success after the Host rolled it back")
+    } catch SettingsDataCoordinator.Failure.requestFailed(.activationRolledBack) {
+      guard try Data(contentsOf: personalFile) == damaged else {
+        fail("activation rollback did not retain the damaged original bytes")
+      }
+    }
+    try FileManager.default.removeItem(at: forceRollback)
+
+    let restored = try await coordinator.run(.restoreBackup(source))
+    guard let preserved = restored.backupDirectory,
+      try Data(contentsOf: preserved
+        .appending(path: "unreadable-source")
+        .appending(path: LinnetPersonalDataStore.customWordsFile)) == damaged,
+      restored.personalSnapshot.revision == personal.revision,
+      try LinnetPersonalDataStore.snapshot(from: live).revision == personal.revision,
+      try LinnetBackupStore.verifyBackup(at: source) == manifest,
+      try LinnetBackupStore.listBackups(in: registry.backupsDirectory)
+        .contains(where: { $0.backupDirectory == preserved && $0.state == .incomplete })
+    else {
+      fail("restore lost the original bytes or treated them as a verified backup")
+    }
+    try verifyRawDictionary(
+      "linnet_zh", expected: chineseState, directory: live, operation: "restore unreadable source")
+    try verifyRawDictionary(
+      "linnet_en", expected: englishState, directory: live, operation: "restore unreadable source")
+    try verifyNihaoVisibility(false, live: live, shared: registry.activeSharedDataDirectory)
   }
 
   // The native backup codec preserves the database clock and complete c/d/t

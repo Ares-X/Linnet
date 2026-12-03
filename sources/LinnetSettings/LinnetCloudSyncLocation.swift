@@ -14,9 +14,7 @@ struct LinnetCloudSyncLocation: Equatable, Sendable {
     folder.appending(component: "Linnet-Rime-Sync", directoryHint: .isDirectory)
   }
 
-  var displayName: String {
-    "iCloud Drive/Linnet"
-  }
+  static let displayName = "iCloud Drive/Linnet"
 
   func prepareLearningDirectory() throws -> URL {
     let directory = learningDirectory

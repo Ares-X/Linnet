@@ -6,6 +6,14 @@ This file records application features, fixes, interaction improvements, and ins
 README, documentation, CI, build and release-script changes are not product version changes. For inherited Squirrel history, see the
 [Squirrel changelog](https://github.com/rime/squirrel/blob/master/CHANGELOG.md).
 
+## 0.1.34 — 2026-12-03
+
+- Input resumes on the first keystroke after a settings or data update and preserves the keyboard layout and the composition caret in Terminal's candidate window. Automatic phrase learning supports CJK Extension G characters.
+- Verified local backups remain visible and restorable when a personal dictionary file is malformed. Clearing learning or restoring a backup works even when common candidates such as “你好” are disabled.
+- Personal word codes and expansion triggers with trailing line breaks are rejected. Hallelujah import preserves the case of existing triggers, and a stale draft conflict clears when external data returns to the original value.
+- Cloud recovery and local import previews can be cancelled. Choose another backup from iCloud recovery history, or retry manual learning sync when iCloud becomes available again.
+- Language-pack updates and cloud recovery avoid rereading unchanged base files. Fixed a cleanup race when an update download times out.
+
 ## 0.1.33 — 2026-11-17
 
 - Fixed lost Option dead-key accents in Chinese and Smart English, including marked previews, key repeats, Space completion and Escape/Backspace cancellation.

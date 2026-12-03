@@ -85,12 +85,12 @@ extension SquirrelApplicationDelegate {
     return true
   }
   @discardableResult
-  func startRime(fullCheck: Bool) -> Bool {
-    startRime(.deployedConfiguration(fullCheck: fullCheck))
+  func startReadyRuntime(fullCheck: Bool) -> Bool {
+    startReadyRuntime(.deployedConfiguration(fullCheck: fullCheck))
   }
 
   @discardableResult
-  private func startRime(_ startup: RimeStartup) -> Bool {
+  private func startReadyRuntime(_ startup: RimeStartup) -> Bool {
     // Reconciliation is a pre-start boundary. Mutating projection caches while
     // an existing runtime owns them would publish bytes it has not activated.
     guard !isRimeRunning else { return activeSettingsRevision != nil }
@@ -157,17 +157,21 @@ extension SquirrelApplicationDelegate {
     ) != nil else {
       return failStart("Linnet runtime session readiness check failed.")
     }
-    reopenRimeInput()
+    guard loadSettings() else {
+      warmRimeSession.discard(using: rimeAPI)
+      return failStart("Linnet runtime settings could not load.")
+    }
     isRimeRunning = true
     activeSettingsRevision = settingsSnapshot.revision
+    reopenRimeInput()
     startStaleSessionCleaner()
     return true
   }
-  /// Rebase physical modifiers before the single runtime gate is reopened.
-  /// Events that passed through while Rime was suspended must not become the
-  /// next Shift/Caps transition baseline.
+  /// Restore the active client's layout and physical modifier baseline
+  /// before AppKit delivers the first event to the reopened runtime.
   private func reopenRimeInput() {
     if let inputController = panel?.inputController {
+      inputController.applyKeyboardLayout()
       inputController.resetModifierEpoch()
     }
     isRimeInputSuspended = false
@@ -212,30 +216,12 @@ extension SquirrelApplicationDelegate {
     }
     return true
   }
-  /// Transaction recovery is complete only when both the engine and its
-  /// presentation configuration are ready. A half-started runtime must not be
-  /// reported as healthy or left accepting input.
-  @discardableResult
-  func startReadyRuntime(fullCheck: Bool) -> Bool {
-    guard startRime(fullCheck: fullCheck) else { return false }
-    guard loadSettings() else {
-      shutdownRime()
-      return false
-    }
-    return true
-  }
-
   /// Settings has already built the changed personal table databases in its
   /// isolated candidate. Reopen librime against those bytes without compiling
   /// unchanged schemas or publishing configuration caches again.
   @discardableResult
   func startReadyRuntimeFromPreparedPersonalData() -> Bool {
-    guard startRime(.preparedPersonalData) else { return false }
-    guard loadSettings() else {
-      shutdownRime()
-      return false
-    }
-    return true
+    startReadyRuntime(.preparedPersonalData)
   }
   func loadSettings(for schemaID: String) {
     if schemaID.count == 0 || schemaID.first == "." {
@@ -524,7 +510,7 @@ extension SquirrelApplicationDelegate {
 
   /// The only live settings publication owner. The document swap is the
   /// durable commit point; all YAML projections are rebuilt caches. A process
-  /// exit after the swap is recovered by startRime() before input is accepted.
+  /// exit after the swap is recovered by runtime startup before accepting input.
   private func publishSettingsCandidate(
     _ request: LinnetSettingsContract.DataRequest,
     scope: SettingsPublicationScope

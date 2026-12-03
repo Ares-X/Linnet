@@ -408,7 +408,7 @@ revision、Draft Release SHA-256 和候选 metadata 后，才可以使用 macOS 
 和真实输入。
 
 Core 更新要求候选与已安装 App 使用同一张 CMS 证书。0.1.26 及更早的旧
-leaf App 由 0.1.27 Complete 覆盖安装一次；0.1.7 及更早的 ad-hoc App 也由 Complete
+leaf App 由当前正式版的 Complete 覆盖安装一次；0.1.7 及更早的 ad-hoc App 也由 Complete
 修复。旧 Settings 无法完成这次证书迁移；Core 的证书校验会拒绝新 leaf，并显示下载
 校验失败。用户须手动下载 Complete。package lifecycle 直接验证
 Core 拒绝时不修改 App/Runtime，并验证 Complete 接受旧身份时保留个人数据和输入源状态。

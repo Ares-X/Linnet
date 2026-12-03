@@ -38,7 +38,6 @@ final class SettingsModel: ObservableObject {
   @Published private(set) var legacyImportState: SettingsLegacyImportState
   @Published private(set) var personalValidation: LinnetPersonalDataValidation
   @Published private(set) var personalValidationPending = false
-  @Published private(set) var portableInspectionActive = false
   @Published private(set) var diagnostics: SettingsDataCoordinator.Diagnostics?
   @Published var installedPacks: [LinnetDataRegistry.ActivePack]
   @Published var dataEdition: LinnetDataRegistry.Edition?
@@ -51,7 +50,6 @@ final class SettingsModel: ObservableObject {
   @Published var downloadSourceFailure: LinnetSettingsDownloadSource.Failure?
   @Published private(set) var appearancePublishActive = false
   @Published private(set) var cloudSyncEnabled = false
-  @Published private(set) var cloudSyncLocation: LinnetCloudSyncLocation?
   @Published private(set) var cloudSyncPreparing = false
   @Published var cloudSyncStatus: LinnetSettingsContract.CloudSyncStatus?
 
@@ -182,17 +180,6 @@ extension SettingsModel {
     legacyImportState = dataServicesAvailable ? .checking : .unavailable
     detectGrammarModel()
     updateChecker.refreshInstalledData(edition: dataEdition, packs: installedPacks)
-    if cloudSyncEnabled, cloudSyncLocation == nil, !cloudSyncPreparing {
-      cloudSyncPreparing = true
-      defer { cloudSyncPreparing = false }
-      do {
-        cloudSyncLocation = try await coordinator.prepareCloudSyncLocation()
-      } catch {
-        settingsModelLogger.error(
-          "The Linnet iCloud Drive folder is unavailable: \(error.localizedDescription, privacy: .private)"
-        )
-      }
-    }
   }
 
   private func schedulePersonalValidation() {
@@ -333,14 +320,13 @@ extension SettingsModel {
     let bundle = coordinator.bundle
     if enabled {
       do {
-        let location = try await coordinator.prepareCloudSyncLocation()
+        _ = try await coordinator.prepareCloudSyncLocation()
         guard !Task.isCancelled else { return }
         guard LinnetSettingsContract.setCloudSyncEnabled(true, startingAt: bundle) else {
           status = .operationFailed(.unavailable)
           return
         }
         cloudSyncEnabled = true
-        cloudSyncLocation = location
       } catch {
         settingsModelLogger.error(
           "Linnet iCloud Drive folder is unavailable: \(error.localizedDescription, privacy: .private)"
@@ -367,13 +353,13 @@ extension SettingsModel {
   }
 
   func synchronizeLearningNow() {
-    guard cloudSyncEnabled, cloudSyncLocation != nil, !operationActive, !cloudSyncPreparing else { return }
+    guard cloudSyncEnabled, !operationActive, !cloudSyncPreparing else { return }
     cloudSyncPreparing = true
     Task { [weak self] in
       guard let self else { return }
       defer {
         self.cloudSyncPreparing = false
-        self.cloudSyncStatus = LinnetSettingsContract.cloudSyncStatus()
+        self.cloudSyncStatus = LinnetSettingsContract.cloudSyncStatus(startingAt: self.coordinator.bundle)
       }
       do {
         let completed = try await self.coordinator.synchronizeLearningNow()
@@ -387,16 +373,14 @@ extension SettingsModel {
     }
   }
   func uploadCloudBackupArchive() async {
-    guard !operationActive, !cloudSyncPreparing, !portableInspectionActive else { return }
+    guard !operationActive, !cloudSyncPreparing else { return }
     cloudSyncPreparing = true
     defer { cloudSyncPreparing = false }
     let location: LinnetCloudSyncLocation
     do {
       location = try await coordinator.prepareCloudSyncLocation()
       guard !Task.isCancelled else { status = .operationCancelled; return }
-      cloudSyncLocation = location
     } catch {
-      cloudSyncLocation = nil
       settingsModelLogger.error(
         "Cloud recovery folder preparation failed: \(error.localizedDescription, privacy: .private)"
       )
@@ -419,71 +403,83 @@ extension SettingsModel {
     }
   }
 
-  func inspectCloudBackupArchive() async -> SettingsDataCoordinator.PortableImportCandidate? {
-    guard configuration.canPersist, !operationActive, !portableInspectionActive, !cloudSyncPreparing
-    else {
-      status = .operationFailed(.unavailable)
-      return nil
-    }
-    portableInspectionActive = true
-    cloudSyncPreparing = true
-    status = .operationProgress(.portableImport, .preflight)
-    defer {
-      portableInspectionActive = false
-      cloudSyncPreparing = false
-    }
-    do {
+  func listCloudRecoverySnapshots(
+    _ completion: @escaping @MainActor ([LinnetCloudRecoveryArchive.Snapshot]) -> Void
+  ) {
+    guard !cloudSyncPreparing else { return }
+    inspectArchive({ coordinator in
       let location = try await coordinator.prepareCloudSyncLocation()
-      cloudSyncLocation = location
-      guard !Task.isCancelled else { status = .operationCancelled; return nil }
-      guard let candidate = try await coordinator.inspectCloudRecovery(in: location.folder) else {
-        status = .cloudBackupNotFound
-        return nil
-      }
-      status = .ready
-      return candidate
-    } catch SettingsDataCoordinator.Failure.cancelled {
-      status = .operationCancelled; return nil
-    } catch let error as LinnetCloudSyncLocation.Failure {
-      cloudSyncLocation = nil
-      settingsModelLogger.error(
-        "Cloud recovery folder preparation failed: \(error.localizedDescription, privacy: .private)"
-      )
-      status = .operationFailed(.cloudSyncUnavailable)
-      return nil
-    } catch {
-      settingsModelLogger.error(
-        "Cloud recovery inspection failed: \(error.localizedDescription, privacy: .private)"
-      )
-      status = .operationFailed(presentationFailure(error))
-      return nil
-    }
+      let snapshots = try await coordinator.cloudRecoverySnapshots(in: location.folder)
+      return snapshots.isEmpty ? nil : snapshots
+    }, completion: completion)
+  }
+
+  func inspectCloudBackupArchive(
+    snapshot: LinnetCloudRecoveryArchive.Snapshot? = nil,
+    completion: @escaping @MainActor (SettingsDataCoordinator.PortableImportCandidate) -> Void
+  ) {
+    guard !cloudSyncPreparing else { return }
+    inspectArchive({ coordinator in
+      let location = try await coordinator.prepareCloudSyncLocation()
+      return try await coordinator.inspectCloudRecovery(in: location.folder, snapshot: snapshot)
+    }, completion: completion)
   }
 
   func inspectPortableImport(
-    _ source: URL
-  ) async -> SettingsDataCoordinator.PortableImportCandidate? {
-    guard configuration.canPersist, !operationActive, !portableInspectionActive else { return nil }
-    portableInspectionActive = true
-    status = .operationProgress(.portableImport, .preflight)
-    defer { portableInspectionActive = false }
-    do {
-      let candidate = try await coordinator.inspectPortable(source)
-      status = .ready
-      return candidate
-    } catch SettingsDataCoordinator.Failure.cancelled {
-      status = .operationCancelled; return nil
-    } catch {
-      settingsModelLogger.error(
-        "Portable import inspection failed: \(error.localizedDescription, privacy: .private)"
-      )
-      status = .operationFailed(presentationFailure(error))
-      return nil
+    _ source: URL,
+    completion: @escaping @MainActor (SettingsDataCoordinator.PortableImportCandidate) -> Void
+  ) {
+    inspectArchive({ coordinator in
+      try await coordinator.inspectPortable(source)
+    }, completion: completion)
+  }
+
+  private func inspectArchive<Result>(
+    _ inspect: @escaping @MainActor (SettingsDataCoordinator) async throws -> Result?,
+    completion: @escaping @MainActor (Result) -> Void
+  ) {
+    guard configuration.canPersist else {
+      status = .operationFailed(.unavailable)
+      return
     }
+    guard !operationActive else {
+      status = .operationFailed(.hostBusy)
+      return
+    }
+    startOperation(.archiveInspection, cancellationAvailable: true, work: { model in
+      do {
+        let candidate = try await inspect(model.coordinator)
+        try Task.checkCancellation()
+        model.status = candidate == nil ? .cloudBackupNotFound : .ready
+        return candidate
+      } catch SettingsDataCoordinator.Failure.cancelled {
+        model.status = .operationCancelled
+      } catch is CancellationError {
+        model.status = .operationCancelled
+      } catch LinnetCloudRecoveryArchive.Failure.invalid(_) {
+        model.status = .operationFailed(.incrementalBackupFailed)
+      } catch {
+        settingsModelLogger.error(
+          "Recovery archive inspection failed: \(error.localizedDescription, privacy: .private)"
+        )
+        model.status = .operationFailed(error is LinnetCloudSyncLocation.Failure
+          ? .cloudSyncUnavailable : model.presentationFailure(error))
+      }
+      return nil
+    }, completion: { _, candidate in
+      if let candidate { completion(candidate) }
+    })
   }
 
   func importPortable(_ candidate: SettingsDataCoordinator.PortableImportCandidate) {
-    guard !operationActive, let ticket = configuration.makePersonalTicket() else { return }
+    guard !operationActive else {
+      status = .operationFailed(.hostBusy)
+      return
+    }
+    guard let ticket = configuration.makePersonalTicket() else {
+      status = .operationFailed(.unavailable)
+      return
+    }
     run(
       .portableImport,
       operation: .importPortable(candidate, baseRevision: ticket.baselineRevision),
@@ -539,6 +535,12 @@ extension SettingsModel {
     }
   }
 
+  func cancelArchiveInspection() -> Bool {
+    guard activeOperation?.kind == .archiveInspection else { return false }
+    cancelActiveOperation()
+    return true
+  }
+
   func cancelActiveOperation() {
     guard activeOperation?.cancellable == true else { return }
     activeOperation?.cancellationAvailable = false
@@ -556,22 +558,13 @@ extension SettingsModel {
     completion: (@MainActor (Bool) -> Void)? = nil,
     success: @escaping @MainActor (SettingsDataCoordinator.Outcome) -> SettingsPresentationStatus
   ) {
-    guard operationTask == nil else { return }
-    activeOperation = .init(
-      kind: kind,
-      phase: .preflight,
-      cancellationAvailable: false,
-      cancellationRequested: false
-    )
-    status = .operationProgress(kind, .preflight)
     let acceptance = SettingsOperationAcceptanceContext(
       personalTicket: personalTicket,
       documentTicket: documentTicket,
       recoveryAfterCommit: recoveryAfterCommit
     )
-    operationTask = Task { [weak self] in
-      guard let self else { return }
-      let acceptedForCompletion = await perform(
+    startOperation(kind, work: { model in
+      let acceptedForCompletion = await model.perform(
         kind,
         operation: operation,
         acceptance: acceptance,
@@ -579,14 +572,37 @@ extension SettingsModel {
       )
       switch kind {
       case .apply, .legacy, .portableImport, .restore, .removeBackup, .clearLearning:
-        refreshBackups()
-      case .diagnostics, .portableExport, .cloudBackup:
+        model.refreshBackups()
+      case .diagnostics, .portableExport, .cloudBackup, .archiveInspection:
         break
       }
+      return acceptedForCompletion
+    }, completion: { model, accepted in
+      completion?(accepted && !model.pendingChanges)
+    })
+  }
+
+  private func startOperation<Result>(
+    _ kind: SettingsOperationKind,
+    cancellationAvailable: Bool = false,
+    work: @escaping @MainActor (SettingsModel) async -> Result,
+    completion: @escaping @MainActor (SettingsModel, Result) -> Void
+  ) {
+    guard operationTask == nil else { return }
+    activeOperation = .init(
+      kind: kind,
+      phase: .preflight,
+      cancellationAvailable: cancellationAvailable,
+      cancellationRequested: false
+    )
+    status = .operationProgress(kind, .preflight)
+    operationTask = Task { [weak self] in
+      guard let self else { return }
+      let result = await work(self)
       activeOperation = nil
       operationTask = nil
       startPendingAppearancePublish()
-      completion?(acceptedForCompletion && !pendingChanges)
+      completion(self, result)
     }
   }
 
@@ -607,6 +623,15 @@ extension SettingsModel {
         acceptance: acceptance,
         success: success
       )
+    } catch let error as SettingsDataCoordinator.DiagnosticPersonalDataError {
+      configuration.markSourceUnreadable()
+      diagnostics = nil
+      status = .settingsLoadFailed
+      settingsModelLogger.error(
+        "Personal data could not be read for diagnostics: \(error.localizedDescription, privacy: .private)"
+      )
+      refreshBackups()
+      return false
     } catch SettingsDataCoordinator.Failure.staleRevision {
       presentStaleOperation()
     } catch SettingsDataCoordinator.Failure.cancelled {

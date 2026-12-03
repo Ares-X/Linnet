@@ -117,6 +117,8 @@ struct RimeUserDataBridgeDirectoryTests {
       ], disabledWords: [], expansions: [
         .init(value: "# TODO", trigger: "x;todo"),
         .init(value: "  A B ", trigger: "x;space"),
+        .init(value: "Uppercase shortcut", trigger: "x;Key"),
+        .init(value: "Lowercase shortcut", trigger: "x;key"),
       ]), to: directory)
     try """
       schema:
@@ -128,7 +130,7 @@ struct RimeUserDataBridgeDirectoryTests {
         segmentors: [abc_segmentor]
         translators: [table_translator@custom_words, table_translator@text_expander]
       speller:
-        alphabet: abcdefghijklmnopqrstuvwxyz;
+        alphabet: abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ;
         delimiter: " '"
       custom_words:
         dictionary: ''
@@ -169,7 +171,7 @@ struct RimeUserDataBridgeDirectoryTests {
     else { fail("native Levers API is unavailable") }
     let levers = UnsafeMutableRawPointer(raw).assumingMemoryBound(
       to: RimeLeversApi_stdbool.self).pointee
-    for (name, expectedRows) in [("linnet_custom_words", 3), ("linnet_text_expander", 2)] {
+    for (name, expectedRows) in [("linnet_custom_words", 3), ("linnet_text_expander", 4)] {
       let output = directory.appending(path: "\(name)-export.txt")
       let rows = name.withCString { name in
         output.path.withCString { levers.export_user_dict(name, $0) }
@@ -178,7 +180,10 @@ struct RimeUserDataBridgeDirectoryTests {
       let contents = try String(contentsOf: output, encoding: .utf8)
       let expected = name == "linnet_custom_words"
         ? ["银行\tyinhang\t", "银航\tyinhang\t", "#标签\tbiaoqian\t"]
-        : ["# TODO\tx;todo\t", "  A B \tx;space\t"]
+        : [
+          "# TODO\tx;todo\t", "  A B \tx;space\t",
+          "Uppercase shortcut\tx;Key\t", "Lowercase shortcut\tx;key\t",
+        ]
       guard expected.allSatisfy(contents.contains) else {
         fail("Levers export changed personal text for \(name)")
       }
@@ -188,6 +193,8 @@ struct RimeUserDataBridgeDirectoryTests {
       ("biaoqian", ["#标签"]),
       ("x;todo", ["# TODO"]),
       ("x;space", ["  A B "]),
+      ("x;Key", ["Uppercase shortcut"]),
+      ("x;key", ["Lowercase shortcut"]),
     ] {
       // Reopen for every selection to verify persistence and independent
       // sessions instead of relying on a previously built menu.

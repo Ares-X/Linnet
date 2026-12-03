@@ -201,11 +201,16 @@ struct RimeUserDataBridge {
     // Smoke every shipped schema in a stable order. The document-selected
     // profile is owned by default.custom.yaml's schema-list projection; probing
     // it last would mutate user.yaml and create a competing selection owner.
-    let schemas = LinnetSettingsContract.ChineseProfile.allCases.map(\.schemaID)
-      + [LinnetSettingsContract.englishSchemaID]
-    for schema in schemas {
-      try smoke(schema: schema, substitutionProbe: substitutionProbe)
+    for profile in LinnetSettingsContract.ChineseProfile.allCases {
+      try smoke(
+        schema: profile.schemaID,
+        inputCode: profile.representativeInputCode,
+        substitutionProbe: substitutionProbe)
     }
+    try smoke(
+      schema: LinnetSettingsContract.englishSchemaID,
+      inputCode: "hello",
+      substitutionProbe: substitutionProbe)
   }
 
   /// Rebuilds only the selected personal tables in an isolated candidate.
@@ -437,6 +442,7 @@ extension RimeUserDataBridge {
 
   private func smoke(
     schema: String,
+    inputCode: String,
     substitutionProbe: HallelujahSubstitutionImporter.SmokeProbe?
   ) throws {
     let session = rime.create_session()
@@ -445,31 +451,25 @@ extension RimeUserDataBridge {
     guard schema.withCString({ rime.select_schema(session, $0) }) else {
       throw Failure.smokeFailed("schema \(schema)")
     }
-    let builtIn: HallelujahSubstitutionImporter.SmokeProbe
-    switch schema {
-    case "linnet_zh": builtIn = .init(trigger: "nihk", expectedValue: "你好")
-    case "linnet_zh_pinyin": builtIn = .init(trigger: "nihao", expectedValue: "你好")
-    case "linnet_zh_flypy": builtIn = .init(trigger: "nihc", expectedValue: "你好")
-    case "linnet_zh_mspy", "linnet_zh_sogou", "linnet_zh_abc":
-      builtIn = .init(trigger: "nihk", expectedValue: "你好")
-    case "linnet_zh_ziguang": builtIn = .init(trigger: "nihq", expectedValue: "你好")
-    case "linnet_zh_jiajia": builtIn = .init(trigger: "nihd", expectedValue: "你好")
-    case "linnet_en": builtIn = .init(trigger: "hello", expectedValue: "hello")
-    default: throw Failure.invalidSchema(schema)
-    }
-    try expectCandidate(builtIn, schema: schema, session: session)
-    rime.clear_composition(session)
+    // User settings can hide or reorder the conversion of an otherwise valid input.
+    try checkComposition(inputCode, schema: schema, session: session)
     if let substitutionProbe {
-      try expectCandidate(substitutionProbe, schema: schema, session: session)
+      rime.clear_composition(session)
+      try checkComposition(
+        substitutionProbe.trigger,
+        schema: schema,
+        session: session,
+        expectedCandidate: substitutionProbe.expectedValue)
     }
   }
 
-  private func expectCandidate(
-    _ probe: HallelujahSubstitutionImporter.SmokeProbe,
+  private func checkComposition(
+    _ trigger: String,
     schema: String,
-    session: RimeSessionId
+    session: RimeSessionId,
+    expectedCandidate: String? = nil
   ) throws {
-    guard probe.trigger.withCString({ rime.simulate_key_sequence(session, $0) }) else {
+    guard trigger.withCString({ rime.simulate_key_sequence(session, $0) }) else {
       throw Failure.smokeFailed("input \(schema)")
     }
     var context = RimeContext_stdbool()
@@ -478,8 +478,10 @@ extension RimeUserDataBridge {
       throw Failure.smokeFailed("context \(schema)")
     }
     defer { _ = rime.free_context(&context) }
+    guard context.composition.length > 0 else { throw Failure.smokeFailed("composition \(schema)") }
+    guard let expectedCandidate else { return }
     let matched = (0..<Int(context.menu.num_candidates)).contains { index in
-      context.menu.candidates.map { String(cString: $0[index].text) == probe.expectedValue }
+      context.menu.candidates.map { String(cString: $0[index].text) == expectedCandidate }
         ?? false
     }
     guard matched else { throw Failure.smokeFailed("result \(schema)") }

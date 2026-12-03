@@ -90,14 +90,21 @@ extension LinnetPersonalDataStore {
       throw Failure.invalidData(issue)
     }
   }
+
+  static func isValidExpansionTrigger(_ trigger: String) -> Bool {
+    expansionTriggerExpression.firstMatch(
+      in: trigger,
+      range: NSRange(trigger.startIndex..<trigger.endIndex, in: trigger)
+    ) != nil
+  }
 }
 
 private extension LinnetPersonalDataStore {
   static let customWordCodeExpression = try! NSRegularExpression(
-    pattern: #"^[a-z0-9;']+(?: [a-z0-9;']+)*$"#
+    pattern: #"^[a-z0-9;']+(?: [a-z0-9;']+)*\z"#
   )
   static let expansionTriggerExpression = try! NSRegularExpression(
-    pattern: #"^x;[-0-9A-Za-z_]+$"#
+    pattern: #"^x;[-0-9A-Za-z_]+\z"#
   )
 
   enum ValidationResult<Value> {
@@ -202,10 +209,7 @@ private extension LinnetPersonalDataStore {
     if trigger.isEmpty || trigger == "x;" {
       return invalid(.expansion(row.id, .trigger), .missing)
     }
-    guard expansionTriggerExpression.firstMatch(
-      in: trigger,
-      range: NSRange(trigger.startIndex..<trigger.endIndex, in: trigger)
-    ) != nil else {
+    guard isValidExpansionTrigger(trigger) else {
       return invalid(.expansion(row.id, .trigger), .invalid)
     }
     return .valid(.init(id: row.id, value: value, trigger: trigger))
