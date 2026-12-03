@@ -201,11 +201,16 @@ struct RimeUserDataBridge {
     // Smoke every shipped schema in a stable order. The document-selected
     // profile is owned by default.custom.yaml's schema-list projection; probing
     // it last would mutate user.yaml and create a competing selection owner.
-    let schemas = LinnetSettingsContract.ChineseProfile.allCases.map(\.schemaID)
-      + [LinnetSettingsContract.englishSchemaID]
-    for schema in schemas {
-      try smoke(schema: schema, substitutionProbe: substitutionProbe)
+    for profile in LinnetSettingsContract.ChineseProfile.allCases {
+      try smoke(
+        schema: profile.schemaID,
+        inputCode: profile.representativeInputCode,
+        substitutionProbe: substitutionProbe)
     }
+    try smoke(
+      schema: LinnetSettingsContract.englishSchemaID,
+      inputCode: "hello",
+      substitutionProbe: substitutionProbe)
   }
 
   /// Rebuilds only the selected personal tables in an isolated candidate.
@@ -437,6 +442,7 @@ extension RimeUserDataBridge {
 
   private func smoke(
     schema: String,
+    inputCode: String,
     substitutionProbe: HallelujahSubstitutionImporter.SmokeProbe?
   ) throws {
     let session = rime.create_session()
@@ -445,18 +451,8 @@ extension RimeUserDataBridge {
     guard schema.withCString({ rime.select_schema(session, $0) }) else {
       throw Failure.smokeFailed("schema \(schema)")
     }
-    let trigger: String
-    switch schema {
-    case "linnet_zh", "linnet_zh_mspy", "linnet_zh_sogou", "linnet_zh_abc": trigger = "nihk"
-    case "linnet_zh_pinyin": trigger = "nihao"
-    case "linnet_zh_flypy": trigger = "nihc"
-    case "linnet_zh_ziguang": trigger = "nihq"
-    case "linnet_zh_jiajia": trigger = "nihd"
-    case "linnet_en": trigger = "hello"
-    default: throw Failure.invalidSchema(schema)
-    }
     // User settings can hide or reorder the conversion of an otherwise valid input.
-    try checkComposition(trigger, schema: schema, session: session)
+    try checkComposition(inputCode, schema: schema, session: session)
     if let substitutionProbe {
       rime.clear_composition(session)
       try checkComposition(
