@@ -481,9 +481,6 @@ private extension LinnetSettingsDownloadTransport.Transfer {
         }
       }
     }
-    if case .pack = mode, sink == nil {
-      throw LinnetSettingsDownloadTransport.Failure.invalidResponse
-    }
     return length
   }
 
