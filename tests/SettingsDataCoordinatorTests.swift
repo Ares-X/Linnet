@@ -2662,6 +2662,9 @@ struct SettingsDataCoordinatorTests {
     }
     api.initialize(nil)
     defer { api.finalize() }
+    // The fixture Host exchanges the Apply candidate. A real Host compiles
+    // disabled-word configuration after that exchange before it takes input.
+    if api.start_maintenance(false) { api.join_maintenance_thread() }
     for (schema, input) in [("linnet_zh_pinyin", "nihao"), ("linnet_zh", "nihk")] {
       let session = api.create_session()
       guard session != 0 else { fail("native fixture did not create a session for \(schema)") }
@@ -2673,11 +2676,11 @@ struct SettingsDataCoordinatorTests {
       context.data_size = Int32(MemoryLayout<RimeContext_stdbool>.size - MemoryLayout<Int32>.size)
       guard api.get_context(session, &context) else { fail("native fixture did not get context") }
       defer { _ = api.free_context(&context) }
-      let found = (0..<Int(context.menu.num_candidates)).contains { index in
-        context.menu.candidates.map { String(cString: $0[index].text) == "你好" } ?? false
+      let candidates = (0..<Int(context.menu.num_candidates)).compactMap { index in
+        context.menu.candidates.map { String(cString: $0[index].text) }
       }
-      guard context.composition.length > 0, found == visible else {
-        fail("native \(schema) candidate visibility did not match the user's disabled words")
+      guard context.composition.length > 0, candidates.contains("你好") == visible else {
+        fail("native \(schema) expected 你好 visible=\(visible); candidates=\(candidates)")
       }
     }
   }

@@ -49,9 +49,9 @@ struct SettingsAppearanceSchedulingTests {
     unavailableModel.discardPendingChanges()
     let historyID = UUID()
     let existingBackup = registry.backupsDirectory
-      .appending(path: historyID.uuidString)
-      .appending(path: "backup")
-    let stableBackup = existingBackup.appending(path: "stable")
+      .appending(path: historyID.uuidString, directoryHint: .isDirectory)
+      .appending(path: "backup", directoryHint: .isDirectory)
+    let stableBackup = existingBackup.appending(path: "stable", directoryHint: .isDirectory)
     try directory(stableBackup)
     try directory(existingBackup.appending(path: "user-dictionaries"))
     _ = try LinnetBackupStore.snapshotStable(from: registry.userDataDirectory, to: stableBackup)
