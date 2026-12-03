@@ -68,8 +68,13 @@ extension DataTabView {
           Task { await model.uploadCloudBackupArchive() }
         }
         .disabled(model.operationActive || model.cloudSyncPreparing)
-        Button("Review Recovery Backup…") {
-          model.inspectCloudBackupArchive { pendingPortableImport = $0 }
+        Menu("Review Recovery Backup…") {
+          Button("Review Latest Backup…", action: reviewLatestCloudRecovery)
+          Button("Choose Backup…") {
+            model.listCloudRecoverySnapshots { cloudRecoveryHistory = .init(snapshots: $0) }
+          }
+        } primaryAction: {
+          reviewLatestCloudRecovery()
         }
         .disabled(
           !model.configuration.canPersist || model.operationActive || model.cloudSyncPreparing)
@@ -85,6 +90,16 @@ extension DataTabView {
       .font(.caption2)
       .foregroundStyle(.secondary)
     }
+  }
+
+  private func reviewLatestCloudRecovery() {
+    model.inspectCloudBackupArchive { pendingPortableImport = $0 }
+  }
+
+  func reviewConfirmedCloudRecovery() {
+    guard let snapshot = confirmedCloudRecovery else { return }
+    confirmedCloudRecovery = nil
+    model.inspectCloudBackupArchive(snapshot: snapshot) { pendingPortableImport = $0 }
   }
 
   var versionSection: some View {
@@ -800,5 +815,45 @@ private func backupColor(_ state: LinnetBackupStore.BackupState) -> Color {
   case .verified: .green
   case .incomplete: .orange
   case .corrupt: .red
+  }
+}
+
+struct CloudRecoveryHistory: Identifiable {
+  let id = UUID()
+  let snapshots: [LinnetCloudRecoveryArchive.Snapshot]
+}
+
+struct CloudRecoveryHistorySheet: View {
+  @Environment(\.dismiss) private var dismiss
+  @State private var selection: String?
+  let snapshots: [LinnetCloudRecoveryArchive.Snapshot]
+  let review: (LinnetCloudRecoveryArchive.Snapshot) -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Text("Recovery Backups").font(.headline)
+      List(snapshots, selection: $selection) { snapshot in
+        HStack {
+          Text(snapshot.createdAt, format: .dateTime.year().month().day().hour().minute().second())
+          Spacer()
+          Text(verbatim: String(snapshot.operationID.uuidString.prefix(8)))
+            .font(.caption.monospaced())
+            .foregroundStyle(.secondary)
+        }
+        .tag(snapshot.id)
+      }
+      HStack {
+        Spacer()
+        Button("Cancel", role: .cancel) { dismiss() }
+          .keyboardShortcut(.cancelAction)
+        Button("Review Backup") {
+          if let snapshot = snapshots.first(where: { $0.id == selection }) { review(snapshot) }
+        }
+        .keyboardShortcut(.defaultAction)
+        .disabled(selection == nil)
+      }
+    }
+    .padding(16)
+    .frame(minWidth: 420, minHeight: 280)
   }
 }

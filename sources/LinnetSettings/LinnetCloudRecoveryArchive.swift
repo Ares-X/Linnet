@@ -39,13 +39,13 @@ enum LinnetCloudRecoveryArchive {
     let learning: [LinnetBackupStore.PortableLearningArtifact]
   }
 
-  private struct Delta: Codable, Equatable {
+  fileprivate struct Delta: Codable, Equatable {
     let name: String
     let targetDigest: String
     let sha256: String
   }
 
-  private struct Head: Codable, Equatable {
+  fileprivate struct Head: Codable, Equatable {
     let formatVersion: Int
     let operationID: UUID
     let createdAt: Date
@@ -104,21 +104,73 @@ enum LinnetCloudRecoveryArchive {
     }
   }
 
-  /// Reconstructs and validates one recent viable chain. It never treats an
-  /// older portable file as a successful new-format recovery result.
-  static func materializeLatest(
-    in cloudFolder: URL,
-    workspace: URL
-  ) throws -> URL? {
-    switch try latestVerified(in: root(in: cloudFolder), workspace: workspace) {
-    case .absent: return nil
-    case .unusable: throw Failure.invalid("no recent verified head")
-    case .verified(_, let directory):
-      let archive = directory.appending(path: payloadName, directoryHint: .notDirectory)
-      try requireRegular(archive)
-      _ = try LinnetBackupStore.decodePortable(Data(contentsOf: archive))
-      return archive
+  struct Snapshot: Identifiable, Equatable, Sendable {
+    let id: String
+    let createdAt: Date
+    let operationID: UUID
+    fileprivate let targetDigest: String
+
+    fileprivate init(file: URL, head: Head) {
+      id = file.lastPathComponent
+      createdAt = head.createdAt
+      operationID = head.operationID
+      targetDigest = head.targetDigest
     }
+  }
+
+  /// List readable head metadata. The selected payload is reconstructed and
+  /// verified on demand so opening history never rebuilds every backup.
+  static func snapshots(in cloudFolder: URL) throws -> [Snapshot] {
+    let archiveRoot = root(in: cloudFolder)
+    let deadline = Date().addingTimeInterval(cloudDownloadTimeout)
+    let candidates = try headCandidates(in: archiveRoot, downloadDeadline: deadline)
+    var unavailable: Failure?
+    let snapshots: [Snapshot] = try candidates.compactMap { file in
+      try Task.checkCancellation()
+      do {
+        return try Snapshot(file: file, head: readableHead(file, downloadDeadline: deadline))
+      } catch Failure.cloudItemUnavailable(let name) {
+        unavailable = .cloudItemUnavailable(name)
+        return nil
+      } catch {
+        try Task.checkCancellation()
+        return nil
+      }
+    }
+    if snapshots.isEmpty {
+      if let unavailable { throw unavailable }
+      if try candidates.isEmpty && !hasRecoveryObjects(in: archiveRoot) { return [] }
+      throw Failure.invalid("no readable recovery head")
+    }
+    return snapshots
+  }
+
+  /// Reconstruct the explicitly selected backup, or use the newest viable
+  /// chain if no backup was selected. An explicit selection never falls back.
+  static func materialize(
+    in cloudFolder: URL,
+    workspace: URL,
+    snapshot: Snapshot? = nil
+  ) throws -> URL? {
+    let archiveRoot = root(in: cloudFolder)
+    let directory: URL
+    if let snapshot {
+      let deadline = Date().addingTimeInterval(cloudDownloadTimeout)
+      let heads = archiveRoot.appending(path: "heads", directoryHint: .isDirectory)
+      try makeUbiquitousItemReadable(heads, deadline: deadline)
+      try requireDirectory(heads)
+      let file = heads.appending(path: snapshot.id, directoryHint: .notDirectory)
+      directory = try verifyCandidate(
+        file, archiveRoot: archiveRoot, workspace: makeHeadWorkspace(in: workspace),
+        downloadDeadline: deadline, expected: snapshot).directory
+    } else {
+      switch try latestVerified(in: archiveRoot, workspace: workspace) {
+      case .absent: return nil
+      case .unusable: throw Failure.invalid("no recent verified head")
+      case .verified(_, let verifiedDirectory): directory = verifiedDirectory
+      }
+    }
+    return directory.appending(path: payloadName, directoryHint: .notDirectory)
   }
 }
 
@@ -162,41 +214,80 @@ private extension LinnetCloudRecoveryArchive {
     return createdAt
   }
 
-  private static func latestVerified(in archiveRoot: URL, workspace: URL) throws -> Latest {
+  private static func headCandidates(
+    in archiveRoot: URL,
+    downloadDeadline: Date
+  ) throws -> [URL] {
     try Task.checkCancellation()
-    let downloadDeadline = Date().addingTimeInterval(cloudDownloadTimeout)
     let heads = archiveRoot.appending(path: "heads", directoryHint: .isDirectory)
-    guard FileManager.default.fileExists(atPath: heads.path) else {
-      return try hasRecoveryObjects(in: archiveRoot) ? .unusable : .absent
-    }
+    guard FileManager.default.fileExists(atPath: heads.path) else { return [] }
     try makeUbiquitousItemReadable(heads, deadline: downloadDeadline)
     try requireDirectory(heads)
-    let candidates = try FileManager.default.contentsOfDirectory(
-      at: heads, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles])
+    return try FileManager.default.contentsOfDirectory(
+      at: heads, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
       .filter { $0.pathExtension == "json" }
       .sorted { $0.lastPathComponent > $1.lastPathComponent }
+  }
+
+  private static func readableHead(_ file: URL, downloadDeadline: Date) throws -> Head {
+    try makeUbiquitousItemReadable(file, deadline: downloadDeadline)
+    return try readHead(file)
+  }
+
+  private static func latestVerified(in archiveRoot: URL, workspace: URL) throws -> Latest {
+    let deadline = Date().addingTimeInterval(cloudDownloadTimeout)
+    let candidates = try headCandidates(in: archiveRoot, downloadDeadline: deadline)
     guard !candidates.isEmpty else {
       return try hasRecoveryObjects(in: archiveRoot) ? .unusable : .absent
     }
-    for candidate in candidates {
+    for file in candidates {
       try Task.checkCancellation()
-      let candidateWorkspace = workspace.appending(
-        path: "head-\(UUID().uuidString)", directoryHint: .isDirectory)
-      try FileManager.default.createDirectory(at: candidateWorkspace, withIntermediateDirectories: false)
+      let candidateWorkspace = try makeHeadWorkspace(in: workspace)
       do {
-        try makeUbiquitousItemReadable(candidate, deadline: downloadDeadline)
-        let head = try readHead(candidate)
-        let reconstructed = try reconstruct(
-          head, archiveRoot: archiveRoot, workspace: candidateWorkspace,
-          downloadDeadline: downloadDeadline)
-        return .verified(head, reconstructed)
+        let verified = try verifyCandidate(
+          file, archiveRoot: archiveRoot, workspace: candidateWorkspace, downloadDeadline: deadline)
+        return .verified(verified.head, verified.directory)
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch Failure.cloudItemUnavailable(let name) {
+        throw Failure.cloudItemUnavailable(name)
       } catch {
-        try? FileManager.default.removeItem(at: candidateWorkspace)
-        if error is CancellationError || Task.isCancelled { throw CancellationError() }
-        if case Failure.cloudItemUnavailable = error { throw error }
+        try Task.checkCancellation()
       }
     }
     return .unusable
+  }
+
+  private static func makeHeadWorkspace(in workspace: URL) throws -> URL {
+    let candidate = workspace.appending(
+      path: "head-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: candidate, withIntermediateDirectories: false)
+    return candidate
+  }
+
+  private static func verifyCandidate(
+    _ file: URL,
+    archiveRoot: URL,
+    workspace: URL,
+    downloadDeadline: Date,
+    expected: Snapshot? = nil
+  ) throws -> (head: Head, directory: URL) {
+    do {
+      try Task.checkCancellation()
+      let head = try readableHead(file, downloadDeadline: downloadDeadline)
+      if let expected, Snapshot(file: file, head: head) != expected {
+        throw Failure.invalid("selected recovery head changed")
+      }
+      let directory = try reconstruct(
+        head, archiveRoot: archiveRoot, workspace: workspace,
+        downloadDeadline: downloadDeadline)
+      try Task.checkCancellation()
+      return (head, directory)
+    } catch {
+      try? FileManager.default.removeItem(at: workspace)
+      try Task.checkCancellation()
+      throw error
+    }
   }
 
   private static func hasRecoveryObjects(in archiveRoot: URL) throws -> Bool {

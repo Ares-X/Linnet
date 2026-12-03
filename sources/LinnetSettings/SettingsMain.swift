@@ -403,13 +403,25 @@ extension SettingsModel {
     }
   }
 
-  func inspectCloudBackupArchive(
-    _ completion: @escaping @MainActor (SettingsDataCoordinator.PortableImportCandidate) -> Void
+  func listCloudRecoverySnapshots(
+    _ completion: @escaping @MainActor ([LinnetCloudRecoveryArchive.Snapshot]) -> Void
   ) {
     guard !cloudSyncPreparing else { return }
     inspectArchive({ coordinator in
       let location = try await coordinator.prepareCloudSyncLocation()
-      return try await coordinator.inspectCloudRecovery(in: location.folder)
+      let snapshots = try await coordinator.cloudRecoverySnapshots(in: location.folder)
+      return snapshots.isEmpty ? nil : snapshots
+    }, completion: completion)
+  }
+
+  func inspectCloudBackupArchive(
+    snapshot: LinnetCloudRecoveryArchive.Snapshot? = nil,
+    completion: @escaping @MainActor (SettingsDataCoordinator.PortableImportCandidate) -> Void
+  ) {
+    guard !cloudSyncPreparing else { return }
+    inspectArchive({ coordinator in
+      let location = try await coordinator.prepareCloudSyncLocation()
+      return try await coordinator.inspectCloudRecovery(in: location.folder, snapshot: snapshot)
     }, completion: completion)
   }
 
@@ -426,7 +438,14 @@ extension SettingsModel {
     _ inspect: @escaping @MainActor (SettingsDataCoordinator) async throws -> Result?,
     completion: @escaping @MainActor (Result) -> Void
   ) {
-    guard configuration.canPersist, !operationActive else { return }
+    guard configuration.canPersist else {
+      status = .operationFailed(.unavailable)
+      return
+    }
+    guard !operationActive else {
+      status = .operationFailed(.hostBusy)
+      return
+    }
     startOperation(.archiveInspection, cancellationAvailable: true, work: { model in
       do {
         let candidate = try await inspect(model.coordinator)
@@ -437,6 +456,8 @@ extension SettingsModel {
         model.status = .operationCancelled
       } catch is CancellationError {
         model.status = .operationCancelled
+      } catch LinnetCloudRecoveryArchive.Failure.invalid(_) {
+        model.status = .operationFailed(.incrementalBackupFailed)
       } catch {
         settingsModelLogger.error(
           "Recovery archive inspection failed: \(error.localizedDescription, privacy: .private)"

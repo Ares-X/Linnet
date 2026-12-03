@@ -1734,7 +1734,14 @@ struct SettingsDataCoordinatorTests {
       _ = try LinnetCloudRecoveryArchive.publish(
         portable: portableData, in: cloudRecovery)
       let cloudCandidate = try await coordinator.inspectCloudRecovery(in: cloudRecovery)
+      let cloudSnapshots = try await coordinator.cloudRecoverySnapshots(in: cloudRecovery)
+      guard let cloudSnapshot = cloudSnapshots.first else {
+        fail("cloud backup did not supply its selectable head")
+      }
+      let selectedCandidate = try await coordinator.inspectCloudRecovery(
+        in: cloudRecovery, snapshot: cloudSnapshot)
       guard cloudCandidate?.archive == portableCandidate.archive,
+        selectedCandidate?.archive == portableCandidate.archive,
         try Data(contentsOf: invalidLearningDirectory) == invalidLearningContents
       else {
         fail("cloud recovery inspection did not use the validated portable archive")
