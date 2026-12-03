@@ -185,7 +185,7 @@ Linnet installs in your user directory without administrator privileges, daemons
 
 Trust only files from this project's releases. Stop if a checksum differs or the file is reported damaged; do not disable Gatekeeper, clear quarantine attributes or run installation commands from unknown sources.
 
-To upgrade from 0.1.26 or earlier, manually run the 0.1.27 complete installer over the existing app once. Do not uninstall; personal data and input-source state are preserved. Afterward, use [Core updates in Settings](#applying-a-core-update) without adding the source again or logging out. See [Updating and uninstalling](#updating-and-uninstalling) for legacy upgrades, same-version repair or a damaged app.
+See [Updating and uninstalling](#updating-and-uninstalling) for legacy upgrades, same-version repair or a damaged app.
 
 ## Usage
 
@@ -224,7 +224,7 @@ Appearance changes can be previewed; input behavior changes require **Apply Chan
 
 Routine upgrades use Core updates in Settings and reuse language data, without closing other apps, entering a password or logging out. Core is never modified automatically in the background. Language-data updates also use Settings.
 
-Use the complete `Linnet.pkg` for first installation or app repair. Repair preserves healthy packs and personal data; uninstalling first is unnecessary. Versions 0.1.26 and earlier must first be covered by the 0.1.27 complete installer once to migrate the signing identity; do not uninstall. Complete, Core and language-data releases appear on stable, `core-v<version>` and `data-<sequence>` pages respectively; the latter two do not become Latest Release.
+Use the complete `Linnet.pkg` for first installation or app repair. Run it over an existing installation to preserve healthy packs and personal data. Complete, Core and language-data releases appear on stable, `core-v<version>` and `data-<sequence>` pages respectively. Latest Release points to the stable release.
 
 ### Applying a Core update
 
