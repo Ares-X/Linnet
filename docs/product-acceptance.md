@@ -1,5 +1,46 @@
 # Linnet product acceptance
 
+## 0.1.34 released acceptance (2026-12-03)
+
+[Action 47083637876](https://github.com/Ares-X/Linnet/actions/runs/47083637876)
+built 0.1.34/116 from `cca054587bcbc5e7cfa48f04416092160531584d`. The ten-asset
+set SHA-256 is `4f28eb233491940c4d83ce1563d780f53c5f18f39fb2861decef7052753a4cf1`.
+The Complete SHA-256 is `e7a0258ab307edbe144242298c21a0e2d4514d3e2862133f13ae7b489effe737`.
+The local publication verifier passed on those Action bytes. Catalog 50 retains
+the unchanged language packs.
+
+[Stable action 47092152272](https://github.com/Ares-X/Linnet/actions/runs/47092152272)
+published [0.1.34](https://github.com/Ares-X/Linnet/releases/tag/v0.1.34) as Latest.
+The public release tag names the candidate revision. Both published Catalogs
+match the accepted SHA-256 `612f56d9467c115fb66b7de21e947461a5c00b828b0c582b1ac2e70fad0b6bad`.
+Installed Settings reported 0.1.34/116 on both version rows and current on
+Stable. The VM's original Preview preference was then restored.
+
+The dedicated macOS 26.6.2 arm64 VM installed that Complete package and activated
+its Host. A Settings Apply kept the existing TextEdit window connected. Its
+first recovered physical key joined `srfa`, and Space committed 算法. Terminal
+showed the preedit caret and accepted Left after another Apply. Escape cleared
+the composition without executing a command. Settings showed four verified
+local recovery points. The original Settings and personal source bytes were
+preserved.
+
+[Preview action 47090414098](https://github.com/Ares-X/Linnet/actions/runs/47090414098)
+published the exact Catalog. The public 0.1.33/115 baseline discovered, downloaded,
+verified and applied the candidate Core in Settings. The App directory inode and
+personal-file bytes stayed equal. TextEdit and Terminal retained their original
+processes. Both the original TextEdit document and a newly opened Script Editor
+document accepted 你好 after activation.
+
+Focused Swift and native Rime tests covered input policy, session leases, personal data
+validation and import, conflict resolution, download cleanup, cancellable archive
+review, sync retries, and backup recovery. The malformed-source fixture verified
+byte preservation, rollback and restore with real Rime. The local cloud fixtures
+verified both independently created backup branches after file merge. Live
+two-device iCloud delivery, the pause-and-activate layout timing and clean
+install/uninstall/login/reboot rows were **NOT_EXERCISED** in this release run.
+
+CODE, TEST, RUNTIME_LOADED, PRODUCT and RELEASED pass for the stated paths.
+
 ## 0.1.33 released acceptance (2026-11-18)
 
 [Action44127752500](https://github.com/Ares-X/Linnet/actions/runs/44127752500)
