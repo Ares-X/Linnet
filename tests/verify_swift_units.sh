@@ -105,6 +105,8 @@ appearance_preview() {
 }
 
 compile_run_selected hallelujah-importer \
+  sources/LinnetSettings/PersonalDataStore.swift \
+  sources/LinnetSettings/PersonalDataValidation.swift \
   sources/LinnetSettings/HallelujahSubstitutionImporter.swift \
   tests/HallelujahSubstitutionImporterTests.swift
 compile_run_selected personal-data \

@@ -177,6 +177,18 @@ struct PersonalDataStoreTests {
         .init(location: .expansion(invalidExpansion.id, .trigger), reason: .invalid),
         in: .init(customWords: [], disabledWords: [], expansions: [invalidExpansion])
       )
+      for ending in ["\n", "\r\n", "\u{2028}"] {
+        let word = LinnetPersonalData.CustomWord(value: "Linnet", code: "rime duo" + ending)
+        let expansion = LinnetPersonalData.Expansion(value: "Hello", trigger: "x;Hello" + ending)
+        expectIssue(
+          .init(location: .customWord(word.id, .code), reason: .invalid),
+          in: .init(customWords: [word], disabledWords: [], expansions: [])
+        )
+        expectIssue(
+          .init(location: .expansion(expansion.id, .trigger), reason: .invalid),
+          in: .init(customWords: [], disabledWords: [], expansions: [expansion])
+        )
+      }
       let largeValue = String(repeating: "a", count: 128 * 1024)
       let large = LinnetPersonalData(
         customWords: [.init(value: largeValue, code: "large")],

@@ -126,7 +126,10 @@ struct SettingsConfigurationSession: Equatable, Sendable {
     _ snapshot: LinnetPersonalDataStore.Snapshot
   ) -> ObservationResult {
     guard let personalBaseline else { return .ignored }
-    guard snapshot.revision != personalBaseline.revision else { return .unchanged }
+    guard snapshot.revision != personalBaseline.revision else {
+      externalPersonalConflict = nil
+      return .unchanged
+    }
     if personalDraft == personalBaseline.data {
       self.personalBaseline = snapshot
       personalDraft = snapshot.data
@@ -140,7 +143,10 @@ struct SettingsConfigurationSession: Equatable, Sendable {
     _ snapshot: LinnetSettingsDocumentStore.Snapshot
   ) -> ObservationResult {
     guard let documentBaseline, let documentBaselineRevision else { return .ignored }
-    guard snapshot.revision != documentBaselineRevision else { return .unchanged }
+    guard snapshot.revision != documentBaselineRevision else {
+      externalDocumentConflict = nil
+      return .unchanged
+    }
     if documentDraft == documentBaseline {
       self.documentBaseline = snapshot.document
       self.documentBaselineRevision = snapshot.revision

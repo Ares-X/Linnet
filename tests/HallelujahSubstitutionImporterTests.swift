@@ -39,7 +39,9 @@ struct HallelujahSubstitutionImporterTests {
       expect(
         chmod(source.path, S_IRUSR | S_IRGRP | S_IROTH) == 0,
         "could not make source fixture read-only")
-      try Data("# Rime table\n# coding: utf-8\nBest regards,\tx;br\n".utf8)
+      try Data(
+        "# Rime table\n# coding: utf-8\nBest regards,\tx;br\nUppercase shortcut\tx;BR\n".utf8
+      )
         .write(to: destination)
 
       let report = try importSource(
@@ -58,12 +60,13 @@ struct HallelujahSubstitutionImporterTests {
         "Rime-safe Unicode line separator was not preserved")
       expect(output.contains("# heading\tx;hash\n"), "hash-leading value was not preserved")
       expect(output.contains("Best regards,\tx;br\n"), "existing value was overwritten")
+      expect(output.contains("Uppercase shortcut\tx;BR\n"), "existing trigger changed case")
       expect(!output.contains("replacement must not win"), "source overwrote an existing trigger")
       expect(output.contains("kept collision\tx;foo\n"), "stable case-fold winner changed")
       expect(!output.contains("ignored collision"), "case-fold collision winner was duplicated")
       let codes = dataLines(output).map { $0.split(separator: "\t")[1] }
       expect(
-        codes == ["x;br", "x;foo", "x;hash", "x;ni_hao", "x;unicode_line"],
+        codes == ["x;BR", "x;br", "x;foo", "x;hash", "x;ni_hao", "x;unicode_line"],
         "stable table rows are not canonically sorted")
 
       let beforeSecondRun = try Data(contentsOf: destination)
@@ -155,8 +158,8 @@ struct HallelujahSubstitutionImporterTests {
           preparedSource, destinationTable: source, timeout: 10)
       }
       let duplicate = directory.appendingPathComponent("duplicate.txt")
-      try Data("one\tx;Key\ntwo\tx;key\n".utf8).write(to: duplicate)
-      expectFailure(.duplicateExistingTrigger("x;key")) {
+      try Data("one\tx;Key\ntwo\tx;Key\n".utf8).write(to: duplicate)
+      expectFailure(.duplicateExistingTrigger("x;Key")) {
         _ = try importSource(
           sourceDatabase: source, destinationTable: duplicate)
       }

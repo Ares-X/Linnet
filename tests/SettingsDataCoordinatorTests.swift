@@ -947,7 +947,7 @@ struct SettingsDataCoordinatorTests {
       }
 
       let mergeFailureSentinel = Data(
-        "# Rime table\n# coding: utf-8\none\tx;Key\ntwo\tx;key\n".utf8)
+        "#@/linnet_hallelujah_fingerprint\tinvalid\none\tx;Key\ntwo\tx;key\n".utf8)
       let mergeFailureTable = live.appending(path: LinnetPersonalDataStore.expansionsFile)
       try mergeFailureSentinel.write(to: mergeFailureTable)
       let mergeFailureTransactions = Set(
@@ -963,9 +963,9 @@ struct SettingsDataCoordinatorTests {
       requestOrder.releaseDelayedPauseTerminal()
       do {
         _ = try await mergeFailureTask.value
-        fail("a duplicate normalized destination passed Hallelujah merge")
+        fail("an invalid import fingerprint passed Hallelujah merge")
       } catch SettingsDataCoordinator.Failure.invalidOperation(let detail) {
-        guard detail.contains("Hallelujah") else {
+        guard detail.contains("Hallelujah"), detail.contains("invalidExistingTable") else {
           fail("post-pause Hallelujah merge lost its typed failure")
         }
       }
@@ -976,7 +976,7 @@ struct SettingsDataCoordinatorTests {
         Set(try fileManager.contentsOfDirectory(atPath: registry.transactionsDirectory.path))
           == mergeFailureTransactions
       else { fail("failed Hallelujah merge did not restore Host and preserve live bytes") }
-      try fileManager.removeItem(at: mergeFailureTable)
+      try Data("one\tx;Key\ntwo\tx;key\n".utf8).write(to: mergeFailureTable)
 
       guard let legacyCandidate = try await coordinator.inspectLegacy(
         hallelujahDatabase: database, legacyUserDirectory: legacy),
@@ -2063,10 +2063,13 @@ struct SettingsDataCoordinatorTests {
       !FileManager.default.fileExists(
         atPath: live.appending(path: "linnet_custom_words.userdb").path
       ),
-      try String(
-        contentsOf: live.appending(path: LinnetPersonalDataStore.expansionsFile),
-        encoding: .utf8
-      ).contains("be right back\tx;brb"),
+      try LinnetPersonalDataStore.snapshot(from: live).data.expansions.map({
+        "\($0.value)\t\($0.trigger)"
+      }) == [
+        "one\tx;Key",
+        "be right back\tx;brb",
+        "two\tx;key",
+      ],
       try exportContains(
         "linnet_zh", row: "你好\tni hao", directory: live, fixtureRoot: fixtureRoot
       ),

@@ -499,6 +499,30 @@ struct LinnetBackupStoreTests {
     expectFailure(.invalidHash("customWords")) {
       _ = try LinnetBackupStore.decodePortable(try encode(corrupt))
     }
+    let invalidKeys: [(LinnetBackupStore.Category, String)] = [
+      (.customWords, "rime duo\n"),
+      (.textExpander, "x;Exported\r\n"),
+    ]
+    for (category, key) in invalidKeys {
+      let rows = [LinnetBackupStore.PortableRow(value: "Linnet", key: key)]
+      let malformed = LinnetBackupStore.PortableArchive(
+        formatVersion: archive.formatVersion,
+        createdAt: archive.createdAt,
+        appVersion: archive.appVersion,
+        dataVersion: archive.dataVersion,
+        categories: [category],
+        personal: [.init(
+          category: category,
+          rowCount: rows.count,
+          sha256: LinnetBackupStore.sha256(try LinnetBackupStore.encoder().encode(rows)),
+          rows: rows
+        )],
+        learning: []
+      )
+      expectFailure(.invalidDocument("personal data")) {
+        _ = try LinnetBackupStore.decodePortable(try encode(malformed))
+      }
+    }
     let unsupported = LinnetBackupStore.PortableArchive(
       formatVersion: 99,
       createdAt: archive.createdAt,
