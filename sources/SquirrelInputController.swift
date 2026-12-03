@@ -157,7 +157,6 @@ final class SquirrelInputController: IMKInputController {
     guard let activatingClient = sender as? IMKTextInput else { return }
     inputModeIdentity = nil
     finishNativeKeyboardComposition(to: activeClient)
-    nativeKeyboardComposer = nil
     activeClient = activatingClient
     // This callback precedes the first event even when Rime is temporarily
     // suspended. Rebasing during recovery from the first flagsChanged event
@@ -177,17 +176,22 @@ final class SquirrelInputController: IMKInputController {
       currentApp = app
       updateAppOptions()
     }
-    let configuredLayout = NSApp.squirrelAppDelegate.config?.getString("keyboard_layout")
-    nativeKeyboardLayoutName = LinnetInputActivationPolicy.keyboardLayoutName(
-      configured: configuredLayout)
-    if let keyboardLayout = nativeKeyboardLayoutName {
-      activatingClient.overrideKeyboard(withKeyboardNamed: keyboardLayout)
-    }
+    applyKeyboardLayout()
     preedit = ""
     // Establish the silent activation baseline before any user gesture. The
     // next schema change is then real interaction feedback, not discovery.
     rimeUpdate()
     NSApp.squirrelAppDelegate.inputSourceDidActivate(session: session)
+  }
+
+  func applyKeyboardLayout() {
+    guard let activeClient else { return }
+    let configuredLayout = NSApp.squirrelAppDelegate.config?.getString("keyboard_layout")
+    nativeKeyboardLayoutName = LinnetInputActivationPolicy.keyboardLayoutName(
+      configured: configuredLayout)
+    if let keyboardLayout = nativeKeyboardLayoutName {
+      activeClient.overrideKeyboard(withKeyboardNamed: keyboardLayout)
+    }
   }
 
   override init!(server: IMKServer!, delegate: Any!, client: Any!) {
@@ -319,30 +323,29 @@ extension SquirrelInputController {
     let currentIdentity = LinnetCandidatePresentation.InputModeIdentity(
       schemaID: schemaID,
       asciiMode: status.is_ascii_mode)
-    return applyInputModeIdentity(
+    _ = applyInputModeIdentity(
       currentIdentity,
-      announcesTransition: false)
+      restoringSession: true)
+    return true
   }
 
-  /// Owns both the live mode identity and every schema-dependent presentation
-  /// projection. Callers choose only whether this real state transition should
-  /// be announced; they never reimplement schema setup.
-  func applyInputModeIdentity(
+  /// Restored sessions need their own presentation options, even when the
+  /// mode identity is unchanged. Only live transitions can show a notice.
+  private func applyInputModeIdentity(
     _ currentIdentity: LinnetCandidatePresentation.InputModeIdentity,
-    announcesTransition: Bool
+    restoringSession: Bool = false
   ) -> Bool {
     let previousIdentity = inputModeIdentity
     if let previousIdentity, previousIdentity != currentIdentity {
       finishNativeKeyboardComposition(to: activeClient)
     }
-    let modeLabel = announcesTransition
-      ? LinnetCandidatePresentation.inputModeTransitionLabel(
+    let modeLabel = restoringSession
+      ? nil
+      : LinnetCandidatePresentation.inputModeTransitionLabel(
         previous: previousIdentity,
         current: currentIdentity)
-      : nil
-    let schemaChanged = previousIdentity?.schemaID != currentIdentity.schemaID
     inputModeIdentity = currentIdentity
-    if schemaChanged {
+    if restoringSession || previousIdentity?.schemaID != currentIdentity.schemaID {
       NSApp.squirrelAppDelegate.loadSettings(for: currentIdentity.schemaID)
       if let panel = NSApp.squirrelAppDelegate.panel {
         inlinePreedit =
@@ -533,10 +536,7 @@ extension SquirrelInputController {
         let currentIdentity = LinnetCandidatePresentation.InputModeIdentity(
           schemaID: liveSchemaID,
           asciiMode: status.is_ascii_mode)
-        let transition = applyInputModeIdentity(
-          currentIdentity,
-          announcesTransition: true)
-        presentsModeTransition = transition
+        presentsModeTransition = applyInputModeIdentity(currentIdentity)
       }
       _ = rimeAPI.free_status(&status)
     }
