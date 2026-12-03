@@ -5,6 +5,7 @@ enum SettingsOperationKind: Equatable {
   case legacy
   case portableExport
   case cloudBackup
+  case archiveInspection
   case portableImport
   case restore
   case removeBackup
@@ -491,6 +492,7 @@ private func operationName(_ kind: SettingsOperationKind) -> SettingsLocalizedPa
   case .legacy: ("Import existing data", "导入现有数据")
   case .portableExport: ("Export portable data", "导出迁移数据")
   case .cloudBackup: ("Back up recovery data", "备份恢复数据")
+  case .archiveInspection: ("Review backup", "审阅备份")
   case .portableImport: ("Import portable data", "导入迁移数据")
   case .restore: ("Restore backup", "恢复备份")
   case .removeBackup: ("Remove backup record", "移除备份记录")

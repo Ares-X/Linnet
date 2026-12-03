@@ -348,6 +348,8 @@ extension SettingsDataCoordinator {
         in: cloudFolder, workspace: scratch)
       else { return nil }
       return try inspectPortable(materialized)
+    } catch is CancellationError {
+      throw Failure.cancelled
     } catch LinnetCloudRecoveryArchive.Failure.cloudItemUnavailable(_) {
       throw Failure.unavailable
     }

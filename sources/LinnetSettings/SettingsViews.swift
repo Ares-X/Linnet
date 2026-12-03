@@ -846,13 +846,9 @@ struct DataTabView: View {
               || model.operationActive)
         Button("Import…") {
           guard let source = model.choosePortableImportSource(locale: locale) else { return }
-          Task {
-            pendingPortableImport = await model.inspectPortableImport(source)
-          }
+          model.inspectPortableImport(source) { pendingPortableImport = $0 }
         }
-          .disabled(
-            !model.configuration.canPersist || model.operationActive
-              || model.portableInspectionActive)
+          .disabled(!model.configuration.canPersist || model.operationActive)
         Spacer()
         Button("Open Data Folder") { model.openDataFolder() }
           .disabled(!model.dataServicesAvailable)

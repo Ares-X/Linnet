@@ -113,6 +113,31 @@ struct SettingsAppearanceSchedulingTests {
       try require(summaries[0] != summaries[1] && summaries.allSatisfy { $0.contains("2023") },
         "recovery confirmation could not distinguish otherwise identical archives from different dates")
     }
+    let portableFile = root.appending(path: "review.linnet-data")
+    try LinnetBackupStore.encodePortable(
+      personalData: .empty, learning: [:], categories: [.customWords],
+      createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+      appVersion: "1.0.0", dataVersion: "fixture").write(to: portableFile)
+    model.configuration.documentDraft.input.capsLockUppercase.toggle()
+    try require(model.canApplyChanges, "fixture did not prepare a valid settings draft")
+    var inspectedArchive: SettingsDataCoordinator.PortableImportCandidate?
+    model.inspectPortableImport(portableFile) { inspectedArchive = $0 }
+    try require(model.activeOperation?.kind == .archiveInspection
+      && model.activeOperation?.cancellable == true && !model.canApplyChanges,
+      "archive review did not use Settings operation and cancellation state")
+    model.refreshDiagnostics()
+    try require(model.activeOperation?.kind == .archiveInspection,
+      "diagnostics interrupted an archive review")
+    model.cancelActiveOperation()
+    try await wait("canceled archive review remained active") { !model.operationActive }
+    try require(model.status == .operationCancelled && inspectedArchive == nil && model.canApplyChanges,
+      "canceled review presented an archive or lost the pending draft")
+    model.inspectPortableImport(portableFile) { inspectedArchive = $0 }
+    try await wait("archive review did not restart") { inspectedArchive != nil }
+    try require(!model.operationActive && model.canApplyChanges
+      && inspectedArchive?.categories == [.customWords],
+      "restarted archive review did not release Settings state before presenting its result")
+    model.discardPendingChanges()
     let live = registry.userDataDirectory
     var requests = 0
     var prematureLiveSuccess = false
@@ -333,6 +358,29 @@ struct SettingsAppearanceSchedulingTests {
       try require(syncModel.status == expected,
         "toggle did not distinguish Host acknowledgement, failure and timeout")
     }
+    try require(LinnetSettingsContract.setCloudSyncEnabled(true, startingAt: bundle),
+      "fixture learning preference unavailable")
+    // No iCloud folder has been prepared in Settings. Host handles each retry.
+    let syncModel = SettingsModel(bundle: bundle)
+    for (action, expected) in [
+      ("fail", SettingsPresentationStatus.operationFailed(.cloudSyncUnavailable)),
+      ("defer", .cloudSyncDeferred),
+      ("accept", .cloudSyncCompleted)
+    ] {
+      syncModel.synchronizeLearningNow()
+      try await nextRequest(.synchronizeLearning)
+      try release(action)
+      try await wait("manual sync did not finish") { !syncModel.cloudSyncPreparing }
+      try require(syncModel.status == expected,
+        "manual sync did not present the Host result after retrying")
+    }
+    let disableSync = Task { await syncModel.setCloudSyncEnabled(false) }
+    try await nextRequest(.reloadLearningSync)
+    try release()
+    await disableSync.value
+    syncModel.synchronizeLearningNow()
+    try require(!syncModel.cloudSyncPreparing && !syncModel.cloudSyncEnabled,
+      "manual sync started with the preference disabled")
     try await SettingsLanguageDataIntegrationTests.run(bundle: bundle, registry: registry)
     print("SettingsAppearanceSchedulingTests: PASS")
   }
@@ -358,7 +406,8 @@ struct SettingsAppearanceSchedulingTests {
             code: .diagnosticsReady, detail: "fixture running", health: try health()))
           return
         }
-        guard [.refresh, .reloadConfiguration, .pause, .cancel, .reloadLearningSync, .diagnose]
+        guard [.refresh, .reloadConfiguration, .pause, .cancel, .reloadLearningSync,
+          .synchronizeLearning, .diagnose]
           .contains(request.command)
         else { fail("unexpected helper command") }
         sequence += 1
@@ -386,6 +435,17 @@ struct SettingsAppearanceSchedulingTests {
             status: action == "fail" ? .rejected : .running,
             code: action == "fail" ? .learningSyncUnavailable : .learningSyncConfigurationReloaded,
             detail: "fixture learning sync configuration result", health: try health()))
+          return
+        }
+        if request.command == .synchronizeLearning {
+          let code: LinnetSettingsContract.RuntimeReplyCode = switch action {
+          case "fail": .learningSyncUnavailable
+          case "defer": .learningSyncDeferred
+          default: .learningSyncCompleted
+          }
+          reply(.init(transactionID: request.transactionID,
+            status: action == "fail" ? .rejected : .running,
+            code: code, detail: "fixture manual learning sync result", health: try health()))
           return
         }
         if request.command == .pause || request.command == .cancel {

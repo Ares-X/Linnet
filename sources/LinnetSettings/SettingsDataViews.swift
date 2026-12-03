@@ -21,18 +21,10 @@ extension DataTabView {
         ProgressView()
           .controlSize(.small)
           .accessibilityLabel("Sync learned words with iCloud Drive")
-      } else if let location = model.cloudSyncLocation {
-        LabeledContent("Location") {
-          Text(verbatim: location.displayName)
-        }
-      } else if model.cloudSyncEnabled {
-        Text("iCloud Drive is unavailable. Check iCloud Drive in System Settings.")
-          .font(.caption)
-          .foregroundStyle(.secondary)
       } else {
-        Text("Linnet always uses iCloud Drive/Linnet; no folder selection is required.")
-          .font(.caption)
-          .foregroundStyle(.secondary)
+        LabeledContent("Location") {
+          Text(verbatim: LinnetCloudSyncLocation.displayName)
+        }
       }
 
       Text(
@@ -71,19 +63,16 @@ extension DataTabView {
 
       HStack {
         Button("Sync Learning Now") { model.synchronizeLearningNow() }
-          .disabled(!model.cloudSyncEnabled || model.cloudSyncLocation == nil || model.operationActive || model.cloudSyncPreparing)
+          .disabled(!model.cloudSyncEnabled || model.operationActive || model.cloudSyncPreparing)
         Button("Upload Recovery Backup…") {
           Task { await model.uploadCloudBackupArchive() }
         }
-        .disabled(model.operationActive || model.portableInspectionActive || model.cloudSyncPreparing)
+        .disabled(model.operationActive || model.cloudSyncPreparing)
         Button("Review Recovery Backup…") {
-          Task {
-            pendingPortableImport = await model.inspectCloudBackupArchive()
-          }
+          model.inspectCloudBackupArchive { pendingPortableImport = $0 }
         }
         .disabled(
-          !model.configuration.canPersist || model.operationActive
-            || model.portableInspectionActive || model.cloudSyncPreparing)
+          !model.configuration.canPersist || model.operationActive || model.cloudSyncPreparing)
       }
       Text(
         "Recovery backups are saved manually, even when learning sync is off. They also include custom words, disabled words, and Text Expander entries; enabling learning sync does not save them automatically."

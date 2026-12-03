@@ -16,7 +16,7 @@ struct LinnetBackupStoreTests {
       try testCloneIsolation(root: root)
       try testPortableCodec()
       try testLiteralPersonalBackup(root: root.appending(path: "literal-personal-backup"))
-      try testCloudRecoveryArchive(root: root.appending(path: "cloud-recovery", directoryHint: .isDirectory))
+      try await testCloudRecoveryArchive(root: root.appending(path: "cloud-recovery", directoryHint: .isDirectory))
       try testCloudRecoveryIntermediateCleanup(
         root: root.appending(path: "cloud-recovery-cleanup", directoryHint: .isDirectory))
       try testBackupHistory(root: root)
@@ -140,7 +140,7 @@ struct LinnetBackupStoreTests {
     }
   }
 
-  private static func testCloudRecoveryArchive(root: URL) throws {
+  private static func testCloudRecoveryArchive(root: URL) async throws {
     let fileManager = FileManager.default
     try makeDirectory(root)
     defer { try? fileManager.removeItem(at: root) }
@@ -240,6 +240,27 @@ struct LinnetBackupStoreTests {
     guard retainedGenerations == [longResult.deletingLastPathComponent()],
       try Data(contentsOf: publishedPayload) == first else {
       fail("long recovery retained consumed generations or changed the original base")
+    }
+    let cancelledWorkspace = root.appending(path: "cancelled-history")
+    try makeDirectory(cancelledWorkspace)
+    let cancelledReview = Task.detached {
+      try LinnetCloudRecoveryArchive.materializeLatest(in: root, workspace: cancelledWorkspace)
+    }
+    let cancellationDeadline = Date().addingTimeInterval(5)
+    while try fileManager.contentsOfDirectory(
+      at: cancelledWorkspace, includingPropertiesForKeys: nil).isEmpty,
+      Date() < cancellationDeadline {
+      try await Task.sleep(nanoseconds: 1_000_000)
+    }
+    cancelledReview.cancel()
+    do {
+      _ = try await cancelledReview.value
+      fail("a cancelled recovery tried an older head or returned an archive")
+    } catch is CancellationError {}
+    guard try fileManager.contentsOfDirectory(
+      at: cancelledWorkspace, includingPropertiesForKeys: nil).isEmpty,
+      try Data(contentsOf: publishedPayload) == first else {
+      fail("cancelled recovery retained workspace data or changed its cloud base")
     }
     try originalHead.write(to: newestHead)
     try fileManager.removeItem(at: longWorkspace)

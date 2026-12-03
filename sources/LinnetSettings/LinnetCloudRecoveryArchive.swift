@@ -163,6 +163,7 @@ private extension LinnetCloudRecoveryArchive {
   }
 
   private static func latestVerified(in archiveRoot: URL, workspace: URL) throws -> Latest {
+    try Task.checkCancellation()
     let downloadDeadline = Date().addingTimeInterval(cloudDownloadTimeout)
     let heads = archiveRoot.appending(path: "heads", directoryHint: .isDirectory)
     guard FileManager.default.fileExists(atPath: heads.path) else {
@@ -178,6 +179,7 @@ private extension LinnetCloudRecoveryArchive {
       return try hasRecoveryObjects(in: archiveRoot) ? .unusable : .absent
     }
     for candidate in candidates {
+      try Task.checkCancellation()
       let candidateWorkspace = workspace.appending(
         path: "head-\(UUID().uuidString)", directoryHint: .isDirectory)
       try FileManager.default.createDirectory(at: candidateWorkspace, withIntermediateDirectories: false)
@@ -188,11 +190,10 @@ private extension LinnetCloudRecoveryArchive {
           head, archiveRoot: archiveRoot, workspace: candidateWorkspace,
           downloadDeadline: downloadDeadline)
         return .verified(head, reconstructed)
-      } catch Failure.cloudItemUnavailable(let name) {
-        try? FileManager.default.removeItem(at: candidateWorkspace)
-        throw Failure.cloudItemUnavailable(name)
       } catch {
         try? FileManager.default.removeItem(at: candidateWorkspace)
+        if error is CancellationError || Task.isCancelled { throw CancellationError() }
+        if case Failure.cloudItemUnavailable = error { throw error }
       }
     }
     return .unusable
@@ -440,7 +441,10 @@ private extension LinnetCloudRecoveryArchive {
     let handle = try FileHandle(forReadingFrom: url)
     defer { try? handle.close() }
     var hasher = SHA256()
-    while let data = try handle.read(upToCount: 1024 * 1024), !data.isEmpty { hasher.update(data: data) }
+    while let data = try handle.read(upToCount: 1024 * 1024), !data.isEmpty {
+      try Task.checkCancellation()
+      hasher.update(data: data)
+    }
     return hasher.finalize().map { String(format: "%02x", $0) }.joined()
   }
 

@@ -27,7 +27,7 @@ struct LinnetCloudSyncLocationTests {
         == expectedFolder,
       learningDirectory.lastPathComponent == "Linnet-Rime-Sync",
       learningDirectory.hasDirectoryPath,
-      location.displayName == "iCloud Drive/Linnet"
+      LinnetCloudSyncLocation.displayName == "iCloud Drive/Linnet"
     else {
       print("actual=\(location.folder.absoluteString)")
       print("expected=\(expectedFolder.absoluteString)")
