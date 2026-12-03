@@ -41,7 +41,7 @@ enum LinnetDirectoryDelta {
   ]
 
   static func digest(_ root: URL) throws -> String {
-    try sha(encode(entries(root)))
+    try sha(encode(entries(root, hashFileContents: true)))
   }
 
   static func build(base: URL, target: URL, output: URL) throws {
@@ -158,7 +158,7 @@ enum LinnetDirectoryDelta {
     }
   }
 
-  private static func entries(_ root: URL) throws -> [Entry] {
+  private static func entries(_ root: URL, hashFileContents: Bool) throws -> [Entry] {
     try requireDirectory(root)
     // Foundation enumerates resolved paths (notably /var -> /private/var).
     // The prefix and enumerated entries must use the same filesystem identity.
@@ -208,9 +208,14 @@ enum LinnetDirectoryDelta {
         guard info.st_size >= 0 else {
           throw Failure.invalid("tree size")
         }
-        let handle = try openRead(url)
-        defer { try? handle.close() }
-        type = "file"; content = try transfer(handle, count: UInt64(info.st_size), to: nil)
+        type = "file"
+        if hashFileContents {
+          let handle = try openRead(url)
+          defer { try? handle.close() }
+          content = try transfer(handle, count: UInt64(info.st_size), to: nil)
+        } else {
+          content = ""
+        }
       default: throw Failure.invalid("file type \(path)")
       }
       result.append(.init(path: path, type: type, mode: UInt16(info.st_mode & 0o7777), content: content))
@@ -221,7 +226,7 @@ enum LinnetDirectoryDelta {
 
   private static func clone(_ base: URL, to output: URL) throws {
     let fileManager = FileManager.default
-    for entry in try entries(base) {
+    for entry in try entries(base, hashFileContents: false) {
       try Task.checkCancellation()
       let source = base.appending(path: entry.path), destination = output.appending(path: entry.path)
       switch entry.type {
