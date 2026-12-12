@@ -22,7 +22,7 @@ Linnet (双韵) is an open-source bilingual input method for macOS. Chinese inpu
 
 **[Download the latest Linnet.pkg](https://github.com/Ares-X/Linnet/releases/latest)**
 
-Stable **[0.1.34 (116)](https://github.com/Ares-X/Linnet/releases/tag/v0.1.34)** fixes the first keystroke and composition caret after settings changes, restores local backup access for malformed personal dictionaries, and fixes cleanup when downloads time out. iCloud recovery supports choosing a backup and cancelling the preview. See the [changelog](CHANGELOG.en.md) for features and fixes in each version.
+Stable **[0.1.35 (117)](https://github.com/Ares-X/Linnet/releases/tag/v0.1.35)** preserves existing expansions during Hallelujah imports, fixes capitalization of English completions and keeps Traditional Chinese output from changing the learned spelling of Simplified Chinese phrases. You can recover damaged personal files from a backup containing all personal entry types. See the [changelog](CHANGELOG.en.md).
 
 Users on 0.1.27 and later can download and apply Core updates in **Settings → Data & Updates → Stable**. Because the signing certificate changed, versions 0.1.26 and earlier must first install the latest complete `Linnet.pkg` manually over the existing app. Do not uninstall.
 
@@ -154,7 +154,7 @@ Sizes use decimal MB; check the corresponding release for exact package sizes.
 | Content | Reference size | Includes |
 | --- | --- | --- |
 | [Latest complete installer](https://github.com/Ares-X/Linnet/releases/latest) | **About 428 MB** | App, Chinese/English dictionaries, local model and supplementary data |
-| [0.1.34 Core update](https://github.com/Ares-X/Linnet/releases/tag/core-v0.1.34) | **About 7 MB** | App only; reuses installed language data |
+| [0.1.35 Core update](https://github.com/Ares-X/Linnet/releases/tag/core-v0.1.35) | **About 7 MB** | App only; reuses installed language data |
 | [Pinned LTS model](upstreams.lock.json) | **420.25 MB** | Uncompressed model file, already included in the complete installation |
 
 Download size is not installed disk usage: extracted data, generated schemas, learning records and backups also take space. The model's file size is not its resident memory usage.

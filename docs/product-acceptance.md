@@ -1,5 +1,33 @@
 # Linnet product acceptance
 
+## 0.1.35 released acceptance (2026-12-12)
+
+[Candidate 48947494537](https://github.com/Ares-X/Linnet/actions/runs/48947494537)
+built 0.1.35/117 from `7b7cb12fe89dfdf7ab35141522f0af0abc173b87`.
+The local verifier passed on the ten assets. Their set SHA-256 is
+`1f695d6aff19a4ff83e43b1a9e801e65247641f392439774097711906bc0ea66`.
+Complete SHA-256 is `678d58e1889ec71fad86582b107ca28e72bf2fba37ef8484aa3ab5f8bd42427e`.
+
+[Preview 48950187007](https://github.com/Ares-X/Linnet/actions/runs/48950187007)
+and [Stable 48950692814](https://github.com/Ares-X/Linnet/actions/runs/48950692814)
+published identical Catalog 50 bytes with SHA-256
+`9a085bb71d0e716f77ea35e55da9b4b0ee4c2b5172ab5453d899b78f70e9a2b0`.
+GitHub Latest and the public tag both identify the tested revision.
+
+The macOS 26.6.2 arm64 VM discovered, downloaded and applied the Preview Core
+from 0.1.34/116 without Installer, password or logout. The App root inode,
+TextEdit and Terminal processes, personal tables, settings and activation
+record were preserved. After switching back through the input menu, the same
+TextEdit document accepted 算法 again and committed the lowercase completion
+ii from i. A newly opened Dictionary accepted 你好. Diagnostics refresh showed
+nine available schemas. Stable showed 0.1.35/117 installed, running and current.
+The previous Preview preference was restored.
+
+Isolated tests covered malformed sources, archive review, recovery rollback,
+draft conflicts, CRLF imports, literal Unicode commits and traditional output
+learning. Two-device iCloud delivery, fresh installation and reboot were not
+exercised for this release.
+
 ## 0.1.34 released acceptance (2026-12-03)
 
 [Action 47083637876](https://github.com/Ares-X/Linnet/actions/runs/47083637876)
