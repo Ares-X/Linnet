@@ -50,7 +50,6 @@ enum HallelujahSubstitutionImporter {
   fileprivate struct Entry: Sendable {
     let trigger: String
     let value: String
-    let weight: String?
   }
 
   private struct SourceColumn {
@@ -59,12 +58,6 @@ enum HallelujahSubstitutionImporter {
     let required: Bool
     let primaryKey: Bool
     let defaultIsNull: Bool
-  }
-
-  private struct ExistingTableAccumulator {
-    var entries: [String: Entry] = [:]
-    var fingerprint: String?
-    var commentsEnabled = true
   }
 
   private static let fingerprintKey = "/linnet_hallelujah_fingerprint"
@@ -262,7 +255,7 @@ extension HallelujahSubstitutionImporter {
       }
       try validateValue(value, row: row)
       let trigger = sourceTrigger.lowercased()
-      let entry = Entry(trigger: trigger, value: value, weight: nil)
+      let entry = Entry(trigger: trigger, value: value)
       if entries[trigger] == nil { entries[trigger] = entry }
     }
     try control.checkpoint()
@@ -338,11 +331,9 @@ extension HallelujahSubstitutionImporter {
 
   private static func validateValue(_ value: String, row: Int) throws {
     guard !value.isEmpty else { throw Failure.emptyValue(row: row) }
-    guard
-      !value.unicodeScalars.contains(where: {
-        $0 == "\n" || $0 == "\r" || $0 == "\t" || $0.value == 0
-      })
-    else { throw Failure.unrepresentableValue(row: row) }
+    guard LinnetPersonalDataStore.validValue(value) else {
+      throw Failure.unrepresentableValue(row: row)
+    }
   }
 
   private static func contentFingerprint(
@@ -367,113 +358,35 @@ extension HallelujahSubstitutionImporter {
     _ url: URL,
     control: OperationControl
   ) throws -> (entries: [Entry], fingerprint: String?) {
-    guard let contents = try existingTableContents(url, control: control) else {
-      return ([], nil)
-    }
-    var accumulator = ExistingTableAccumulator()
-    try parseExistingTable(contents, control: control, accumulator: &accumulator)
-    try validateFingerprint(accumulator.fingerprint)
-    return (
-      accumulator.entries.values.sorted { $0.trigger < $1.trigger },
-      accumulator.fingerprint
-    )
-  }
-
-  private static func existingTableContents(
-    _ url: URL,
-    control: OperationControl
-  ) throws -> String? {
     var info = stat()
     if lstat(url.path, &info) != 0 {
-      if errno == ENOENT { return nil }
+      if errno == ENOENT { return ([], nil) }
       throw Failure.invalidExistingTable(line: 0)
     }
-    let data: Data
-    do {
-      data = try readRegularFile(
-        url,
-        control: control
-      )
-    } catch is CancellationError {
-      throw CancellationError()
-    } catch Failure.deadlineExceeded {
-      throw Failure.deadlineExceeded
-    } catch {
-      throw Failure.invalidExistingTable(line: 0)
-    }
-    guard let contents = String(data: data, encoding: .utf8) else {
-      throw Failure.invalidExistingTable(line: 0)
-    }
-    return contents
-  }
-
-  private static func parseExistingTable(
-    _ contents: String,
-    control: OperationControl,
-    accumulator: inout ExistingTableAccumulator
-  ) throws {
-    var cursor = contents.startIndex
-    var lineNumber = 0
-    while cursor < contents.endIndex {
-      try control.checkpoint()
-      lineNumber += 1
-
-      let newline = contents[cursor...].firstIndex(of: "\n")
-      let lineEnd = newline ?? contents.endIndex
-      let lineSlice = contents[cursor..<lineEnd]
-      cursor = newline.map { contents.index(after: $0) } ?? contents.endIndex
-      let rawLine = String(lineSlice)
-      let line = rawLine.hasSuffix("\r") ? String(rawLine.dropLast()) : rawLine
-      try parseExistingLine(line, lineNumber: lineNumber, accumulator: &accumulator)
-    }
-  }
-
-  private static func parseExistingLine(
-    _ line: String,
-    lineNumber: Int,
-    accumulator: inout ExistingTableAccumulator
-  ) throws {
-    if line.isEmpty { return }
-    if accumulator.commentsEnabled {
-      if line == "# no comment" {
-        accumulator.commentsEnabled = false
-        return
-      }
-      if line.hasPrefix("#") {
-        try parseExistingComment(line, lineNumber: lineNumber, accumulator: &accumulator)
-        return
-      }
-    }
-    let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-    guard [2, 3].contains(fields.count),
-      !fields[0].isEmpty, LinnetPersonalDataStore.isValidExpansionTrigger(fields[1])
-    else {
-      throw Failure.invalidExistingTable(line: lineNumber)
-    }
-    try validateValue(fields[0], row: lineNumber)
-    let trigger = fields[1]
-    guard accumulator.entries[trigger] == nil else {
-      throw Failure.duplicateExistingTrigger(trigger)
-    }
-
-    accumulator.entries[trigger] = Entry(
-      trigger: trigger,
-      value: fields[0],
-      weight: fields.count == 3 ? fields[2] : nil
-    )
-  }
-
-  private static func parseExistingComment(
-    _ line: String,
-    lineNumber: Int,
-    accumulator: inout ExistingTableAccumulator
-  ) throws {
+    var entries: [String: Entry] = [:]
+    var fingerprint: String?
     let prefix = "#@\(fingerprintKey)\t"
-    guard line.hasPrefix(prefix) else { return }
-    guard accumulator.fingerprint == nil else {
-      throw Failure.invalidExistingTable(line: lineNumber)
+    do {
+      try LinnetPersonalDataStore.forEachTableRow(
+        in: url, checkpoint: control.checkpoint,
+        onComment: { line, number in
+          guard line.hasPrefix(prefix) else { return }
+          guard fingerprint == nil else { throw Failure.invalidExistingTable(line: number) }
+          fingerprint = String(line.dropFirst(prefix.count))
+        },
+        { row, number in
+          guard LinnetPersonalDataStore.isValidExpansionTrigger(row.code) else {
+            throw Failure.invalidExistingTable(line: number)
+          }
+          guard entries[row.code] == nil else { throw Failure.duplicateExistingTrigger(row.code) }
+          entries[row.code] = Entry(trigger: row.code, value: row.value)
+        }
+      )
+    } catch is LinnetPersonalDataStore.Failure {
+      throw Failure.invalidExistingTable(line: 0)
     }
-    accumulator.fingerprint = String(line.dropFirst(prefix.count))
+    try validateFingerprint(fingerprint)
+    return (entries.values.sorted { $0.trigger < $1.trigger }, fingerprint)
   }
 
   private static func validateFingerprint(_ fingerprint: String?) throws {
@@ -503,9 +416,7 @@ extension HallelujahSubstitutionImporter {
     )
     for entry in entries {
       try control.checkpoint()
-      var line = entry.value + "\t" + entry.trigger
-      if let weight = entry.weight { line += "\t" + weight }
-      line += "\n"
+      let line = entry.value + "\t" + entry.trigger + "\n"
       let bytes = Data(line.utf8)
       output.append(bytes)
     }
@@ -559,33 +470,5 @@ extension HallelujahSubstitutionImporter {
       throw Failure.unsafeSource(url.lastPathComponent)
     }
     return Int(info.st_size)
-  }
-
-  private static func readRegularFile(
-    _ url: URL,
-    control: OperationControl
-  ) throws -> Data {
-    let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW)
-    guard descriptor >= 0 else { throw Failure.invalidExistingTable(line: 0) }
-    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-    defer { try? handle.close() }
-    var info = stat()
-    guard fstat(descriptor, &info) == 0,
-      (info.st_mode & S_IFMT) == S_IFREG,
-      info.st_uid == getuid(),
-      info.st_size >= 0
-    else {
-      throw Failure.invalidExistingTable(line: 0)
-    }
-
-    var data = Data()
-    data.reserveCapacity(Int(info.st_size))
-    while true {
-      try control.checkpoint()
-      let chunk = try handle.read(upToCount: 1024 * 1024) ?? Data()
-      if chunk.isEmpty { break }
-      data.append(chunk)
-    }
-    return data
   }
 }

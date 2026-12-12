@@ -76,8 +76,7 @@ extension DataTabView {
         } primaryAction: {
           reviewLatestCloudRecovery()
         }
-        .disabled(
-          !model.configuration.canPersist || model.operationActive || model.cloudSyncPreparing)
+        .disabled(model.operationActive || model.cloudSyncPreparing)
       }
       Text(
         "Recovery backups are saved manually, even when learning sync is off. They also include custom words, disabled words, and Text Expander entries; enabling learning sync does not save them automatically."

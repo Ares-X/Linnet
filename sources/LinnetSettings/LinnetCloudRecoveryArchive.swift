@@ -319,6 +319,7 @@ private extension LinnetCloudRecoveryArchive {
       throw Failure.invalid("base digest")
     }
     var current = base
+    var reconstructedDigest: String?
     for (index, delta) in head.deltas.enumerated() {
       guard safeName(delta.name) else { throw Failure.invalid("delta name") }
       let source = archiveRoot.appending(path: "deltas/\(delta.name)", directoryHint: .notDirectory)
@@ -329,8 +330,8 @@ private extension LinnetCloudRecoveryArchive {
       guard !FileManager.default.fileExists(atPath: output.path) else {
         throw Failure.invalid("reconstruction workspace")
       }
-      try LinnetDirectoryDelta.apply(base: current, delta: source, output: output)
-      guard try LinnetDirectoryDelta.digest(output) == delta.targetDigest else {
+      reconstructedDigest = try LinnetDirectoryDelta.apply(base: current, delta: source, output: output)
+      guard reconstructedDigest == delta.targetDigest else {
         throw Failure.invalid("delta target")
       }
       // Only reconstructed generations belong to this candidate workspace.
@@ -341,7 +342,9 @@ private extension LinnetCloudRecoveryArchive {
       }
       current = output
     }
-    guard try LinnetDirectoryDelta.digest(current) == head.targetDigest else {
+    // Only private reconstructions remain unchanged. Recheck a cloud-only base.
+    let finalDigest = try reconstructedDigest ?? LinnetDirectoryDelta.digest(base)
+    guard finalDigest == head.targetDigest else {
       throw Failure.invalid("head target")
     }
     let archive = current.appending(path: payloadName, directoryHint: .notDirectory)

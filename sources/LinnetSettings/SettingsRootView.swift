@@ -105,7 +105,7 @@ struct SettingsRootView: View {
         if let pendingPortableImport { model.importPortable(pendingPortableImport) }
         pendingPortableImport = nil
       }
-      .disabled(!model.configuration.canPersist || model.operationActive)
+      .disabled(model.operationActive || pendingPortableImport.map(model.canImportPortable) != true)
       Button("Cancel", role: .cancel) { pendingPortableImport = nil }
     } message: {
       if let pendingPortableImport {

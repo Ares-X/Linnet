@@ -7688,6 +7688,16 @@ void ExpectSentenceCapitalization(RimeApi_stdbool* api) {
   const RimeSessionId config_owner = CreateSchemaSession(api, "linnet_en");
   // Sentence capitalization is opt-in and follows sentence boundaries
   // observed by this Rime session or explicitly reported by its host.
+  const RimeSessionId lowercase_i = CreateSchemaSession(api, "linnet_en");
+  Enter(api, lowercase_i, "i");
+  CandidateIndex(api, lowercase_i, "I");
+  const auto completion = CandidateIndex(api, lowercase_i, "if");
+  if (!api->select_candidate(lowercase_i, completion) ||
+      TakeCommit(api, lowercase_i) != "if") {
+    Fail("lowercase i capitalized an ordinary completion");
+  }
+  api->destroy_session(lowercase_i);
+
   const RimeSessionId capitalization_disabled =
       CreateSchemaSession(api, "linnet_en");
   if (api->process_key(capitalization_disabled, '.', 0)) {
@@ -7720,6 +7730,13 @@ void ExpectSentenceCapitalization(RimeApi_stdbool* api) {
 
   SetSchemaBool(api, "linnet_en",
                 "linnet_english_interaction/sentence_capitalization", true);
+  const RimeSessionId initial_i = CreateSchemaSession(api, "linnet_en");
+  api->set_property(initial_i, kHostDocumentStartProperty, "1");
+  if (SelectNormalizedCandidate(api, initial_i, "i", "If") != "If" ||
+      ContinueAndSelectNormalizedCandidate(api, initial_i, "i", "in") != " in") {
+    Fail("sentence position did not control ordinary i completions");
+  }
+  api->destroy_session(initial_i);
   const RimeSessionId unknown_caret = CreateSchemaSession(api, "linnet_en");
   if (SelectNormalizedCandidate(api, unknown_caret, "noted", "noted") != "noted") {
     Fail("a fresh session inferred a sentence start at an unknown host caret");
@@ -8436,7 +8453,6 @@ int main(int argc, char** argv) {
   ExpectCuratedPhonexRuntimeProjection(english);
   ExpectFullShapeOff(api, english, "linnet_en");
   ExpectFullShapeOff(api, chinese, "linnet_zh");
-  ExpectReviewedChinesePronunciations(api);
   ExpectFormalProfileKeyMatrix(api);
   ExpectSmartEnglishHyphenBoundary(api);
   ExpectDateShortcutProfileIsolation(api);
@@ -9119,6 +9135,20 @@ int main(int argc, char** argv) {
                     "linnet_disabled_filter/words/@0", "forbiddenword");
   }
 
+  for (const char* schema_id : {"linnet_en", "linnet_zh"}) {
+    const auto enabled = CreateSchemaSession(api, schema_id);
+    ExpectCandidate(api, enabled, "cafetest", "CAFÉ");
+    api->destroy_session(enabled);
+    SetSchemaString(api, schema_id, "linnet_disabled_filter/words/@0", "café");
+    const auto disabled = CreateSchemaSession(api, schema_id);
+    ExpectCandidateAbsent(api, disabled, "cafetest", "CAFÉ");
+    CandidateIndex(api, disabled, "cafe");
+    CandidateIndex(api, disabled, "Caféine");
+    api->destroy_session(disabled);
+    SetSchemaString(api, schema_id,
+                    "linnet_disabled_filter/words/@0", "forbiddenword");
+  }
+
   // Printable multi-word pinyin results use the same canonical disabled-word
   // projection as ordinary English candidates.
   for (const char* schema_id : {"linnet_en", "linnet_zh"}) {
@@ -9140,6 +9170,17 @@ int main(int argc, char** argv) {
   api->destroy_session(learned_disabled);
   SetSchemaString(api, "linnet_en",
                   "linnet_disabled_filter/words/@0", "forbiddenword");
+
+  // Session ranking only promotes completions after a matching context.
+  for (const bool prefer_if : {false, true}) {
+    const auto ranking = CreateSchemaSession(api, "linnet_en");
+    SelectNormalizedCandidate(api, ranking, "hello", "hello");
+    api->set_property(ranking, kBigramProperty,
+                      prefer_if ? "v1 7 hello if 7 7" : "v1 7 hello in 7 7");
+    ExpectNormalizedBefore(api, ranking, "i", prefer_if ? "if" : "in",
+                           prefer_if ? "in" : "if");
+    api->destroy_session(ranking);
+  }
 
   // Static prediction uses the longest validated multi-word context.
   const RimeSessionId prediction = CreateSchemaSession(api, "linnet_en");
@@ -9524,6 +9565,8 @@ int main(int argc, char** argv) {
   ExpectIndependentMixedDictionary(api);
   ExpectNaturalSingleKeyDefaultRanking(api);
   ExpectSingleSyllablePreferenceLearning(api);
+  // Selecting 郦 teaches the shared user dictionary and changes the default l ranking.
+  ExpectReviewedChinesePronunciations(api);
   api->destroy_session(isolated_session);
   api->destroy_session(prediction);
   api->destroy_session(learned_only);

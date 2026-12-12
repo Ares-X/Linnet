@@ -109,8 +109,8 @@ struct RimeUserDataBridgeDirectoryTests {
 
   private static func testPersonalTableEngine(in directory: URL, bridge: RimeUserDataBridge) throws {
     try makeDirectory(directory)
-    try LinnetPersonalDataStore.writePersonalFiles(
-      .init(customWords: [
+    let original = LinnetPersonalData(
+      customWords: [
         .init(value: "银行", code: "yinhang"),
         .init(value: "银航", code: "yinhang"),
         .init(value: "#标签", code: "biaoqian"),
@@ -119,7 +119,9 @@ struct RimeUserDataBridgeDirectoryTests {
         .init(value: "  A B ", trigger: "x;space"),
         .init(value: "Uppercase shortcut", trigger: "x;Key"),
         .init(value: "Lowercase shortcut", trigger: "x;key"),
-      ]), to: directory)
+        .init(value: "caf\u{00E9}", trigger: "x;cafe"),
+      ])
+    try LinnetPersonalDataStore.writePersonalFiles(original, to: directory)
     try """
       schema:
         schema_id: personal_table_test
@@ -153,6 +155,20 @@ struct RimeUserDataBridgeDirectoryTests {
       candidate: directory, shared: directory, product: "LinnetPersonalTableTests",
       dictionaries: Set(RimeUserDataBridge.PersonalDictionary.allCases))
 
+    let decomposed = "cafe\u{0301}"
+    var updated = try LinnetPersonalDataStore.snapshot(from: directory).data
+    guard RimeUserDataBridge.changedPersonalDictionaries(from: original, to: updated).isEmpty
+    else { fail("fresh row IDs caused a needless table rebuild") }
+    updated.expansions[4].value = decomposed
+    let changed = RimeUserDataBridge.changedPersonalDictionaries(from: original, to: updated)
+    guard changed == [.textExpander],
+      RimeUserDataBridge.changedPersonalDictionaries(from: updated, to: original) == changed
+    else { fail("changed expansion bytes did not select just the expansion database") }
+    try LinnetPersonalDataStore.writePersonalFiles(updated, to: directory)
+    try bridge.preparePersonalDictionaries(
+      candidate: directory, shared: directory, product: "LinnetPersonalTableTests",
+      dictionaries: changed)
+
     let rime = rime_get_api_stdbool().pointee
     directory.path.withCString { path in
       var traits = RimeTraits()
@@ -171,20 +187,20 @@ struct RimeUserDataBridgeDirectoryTests {
     else { fail("native Levers API is unavailable") }
     let levers = UnsafeMutableRawPointer(raw).assumingMemoryBound(
       to: RimeLeversApi_stdbool.self).pointee
-    for (name, expectedRows) in [("linnet_custom_words", 3), ("linnet_text_expander", 4)] {
+    for (name, expectedRows) in [("linnet_custom_words", 3), ("linnet_text_expander", 5)] {
       let output = directory.appending(path: "\(name)-export.txt")
       let rows = name.withCString { name in
         output.path.withCString { levers.export_user_dict(name, $0) }
       }
       guard rows == expectedRows else { fail("Levers lost personal rows for \(name): \(rows)") }
-      let contents = try String(contentsOf: output, encoding: .utf8)
+      let contents = try Data(contentsOf: output)
       let expected = name == "linnet_custom_words"
         ? ["银行\tyinhang\t", "银航\tyinhang\t", "#标签\tbiaoqian\t"]
         : [
           "# TODO\tx;todo\t", "  A B \tx;space\t",
-          "Uppercase shortcut\tx;Key\t", "Lowercase shortcut\tx;key\t",
+          "Uppercase shortcut\tx;Key\t", "Lowercase shortcut\tx;key\t", "\(decomposed)\tx;cafe\t",
         ]
-      guard expected.allSatisfy(contents.contains) else {
+      guard expected.allSatisfy({ contents.range(of: Data($0.utf8)) != nil }) else {
         fail("Levers export changed personal text for \(name)")
       }
     }
@@ -195,6 +211,7 @@ struct RimeUserDataBridgeDirectoryTests {
       ("x;space", ["  A B "]),
       ("x;Key", ["Uppercase shortcut"]),
       ("x;key", ["Lowercase shortcut"]),
+      ("x;cafe", [decomposed]),
     ] {
       // Reopen for every selection to verify persistence and independent
       // sessions instead of relying on a previously built menu.
@@ -213,7 +230,7 @@ struct RimeUserDataBridgeDirectoryTests {
         }
         _ = rime.free_context(&context)
         guard Set(expected).isSubset(of: Set(candidates)),
-          let index = candidates.firstIndex(of: value),
+          let index = candidates.firstIndex(where: { $0.utf8.elementsEqual(value.utf8) }),
           rime.select_candidate(session, index), rime.commit_composition(session)
         else { fail("native table candidates did not preserve \(input): \(candidates)") }
         var commit = RimeCommit()
@@ -221,7 +238,7 @@ struct RimeUserDataBridgeDirectoryTests {
         guard rime.get_commit(session, &commit) else { fail("native table did not commit") }
         let committed = String(cString: commit.text)
         _ = rime.free_commit(&commit)
-        guard committed == value else { fail("native table committed changed text: \(committed)") }
+        guard committed.utf8.elementsEqual(value.utf8) else { fail("native table changed commit bytes") }
       }
     }
   }

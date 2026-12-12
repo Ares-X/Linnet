@@ -9,6 +9,7 @@ struct HallelujahSubstitutionImporterTests {
   static func main() {
     do {
       try testImportConflictsUnicodeAndIdempotence()
+      try testExistingTableLineEndings()
       try testCanonicalFingerprintIgnoresInsertionOrder()
       try testUnsafeRowsFailClosed()
       try testSchemaAndDestinationFailClosed()
@@ -76,6 +77,24 @@ struct HallelujahSubstitutionImporterTests {
       expect(
         try Data(contentsOf: destination) == beforeSecondRun,
         "idempotent run rewrote destination bytes")
+    }
+  }
+
+  private static func testExistingTableLineEndings() throws {
+    try inTemporaryDirectory { directory in
+      let source = directory.appendingPathComponent("substitutions.sqlite3")
+      let destination = directory.appendingPathComponent(LinnetPersonalDataStore.expansionsFile)
+      try makeDatabase(source, rows: [("new", "New value"), ("tag", "collision")])
+      for (ending, directive) in [("\r\n", "# no comment"), ("\n", "# no comment ")] {
+        let lines = ["# Rime table", directive, "#标签\tx;tag", "Best regards, \tx;br", ""]
+        try Data(lines.joined(separator: ending).utf8).write(to: destination)
+        let report = try importSource(sourceDatabase: source, destinationTable: destination)
+        let rows = try LinnetPersonalDataStore.load(from: directory).expansions
+        expect(report.importedCount == 1, "existing hash row was not counted as a conflict")
+        expect(rows.map { "\($0.value)\t\($0.trigger)" } == [
+          "Best regards, \tx;br", "New value\tx;new", "#标签\tx;tag",
+        ], "legacy import dropped existing rows or changed literal content")
+      }
     }
   }
 

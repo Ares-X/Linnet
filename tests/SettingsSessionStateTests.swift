@@ -315,6 +315,18 @@ struct SettingsSessionStateTests {
   }
 
   private static func testCommittedSnapshots() {
+    let literal = LinnetPersonalData(
+      customWords: [.init(value: "caf\u{00E9}", code: "cafe")], disabledWords: [],
+      expansions: [.init(value: "caf\u{00E9}", trigger: "x;cafe")])
+    var edited = SettingsConfigurationSession(
+      document: documentSnapshot(.default), personal: .init(data: literal, revision: "r0"),
+      servicesAvailable: true)
+    edited.personalDraft.expansions[0].value = "cafe\u{0301}"
+    guard edited.pendingChanges, edited.canPersist else { fail("literal expansion edit was ignored") }
+    edited.discardPendingChanges()
+    edited.personalDraft.customWords[0].value = "cafe\u{0301}"
+    guard edited.pendingChanges, edited.canPersist else { fail("literal custom word edit was ignored") }
+
     let baseline = snapshot("Saved", revision: "r1")
     let committed = snapshot("Committed", revision: "r2")
     var accepted = SettingsConfigurationSession(

@@ -94,6 +94,10 @@ enum LinnetBackupStore {
     let categories: [Category]
     let personal: [PortablePersonalArtifact]
     let learning: [PortableLearningArtifact]
+
+    var coversAllPersonalData: Bool {
+      Category.allCases.allSatisfy { $0.learningSchema != nil || categories.contains($0) }
+    }
   }
 
   struct Replacement: Equatable, Sendable {
@@ -212,36 +216,19 @@ enum LinnetBackupStore {
     } catch {
       throw Failure.invalidDocument("JSON")
     }
-    try validate(archive)
+    _ = try validate(archive)
     return archive
   }
 
   static func replacement(
-    currentPersonalData: LinnetPersonalData,
+    currentPersonalData: LinnetPersonalData?,
     archive: PortableArchive
   ) throws -> Replacement {
-    try validate(archive)
-
-    var personal = currentPersonalData
-    for artifact in archive.personal {
-      switch artifact.category {
-      case .customWords:
-        personal.customWords = artifact.rows.map {
-          .init(value: $0.value, code: $0.key ?? "")
-        }
-      case .disabledWords:
-        personal.disabledWords = artifact.rows.map { .init(value: $0.value) }
-      case .textExpander:
-        personal.expansions = artifact.rows.map {
-          .init(value: $0.value, trigger: $0.key ?? "")
-        }
-      case .chineseLearning, .englishLearning:
-        throw Failure.invalidCategory(artifact.category.rawValue)
-      }
+    guard currentPersonalData != nil || archive.coversAllPersonalData else {
+      throw Failure.invalidCategory("incomplete personal recovery")
     }
-
     return Replacement(
-      personalData: try LinnetPersonalDataStore.normalized(personal),
+      personalData: try validate(archive, preserving: currentPersonalData),
       learning: Dictionary(uniqueKeysWithValues: archive.learning.map { ($0.schema, $0.contents) })
     )
   }

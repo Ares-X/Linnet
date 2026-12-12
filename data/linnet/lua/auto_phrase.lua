@@ -10,7 +10,7 @@
 
 	与万象实现的差异：
 	- 移除英文造词分支（Linnet 的英文由独立方案/翻译器负责）。
-	- 编码直接来自每段选中 Phrase，由同一本 Memory 解码；不从显示注释
+	- 词文和编码直接来自每段选中 Phrase，由同一本 Memory 解码；不从显示注释
 	  反推读音，也不缓存文本。重复多音字与其他会话不会覆盖已选读音。
 	- 配置移到 auto_phrase 小节：auto_phrase/enable、
 	  auto_phrase/max_word_length。
@@ -122,7 +122,7 @@ function AP.commit_handler(ctx, env)
     end
 
     local code_table = {}
-    local selected_count = 0
+    local text_parts = {}
     for i = 1, segments_count do
         local seg  = segments[i]
         local cand = seg:get_selected_candidate()
@@ -140,10 +140,12 @@ function AP.commit_handler(ctx, env)
                 return
             end
             local code = env.memory:decode(phrase.code)
-            if #code ~= utf8.len(cand.text) then
+            -- 繁体转换只改变上屏文字，学习的词文和编码须来自同一原始 Phrase。
+            local text = phrase.text
+            if #code ~= utf8.len(cand.text) or #code ~= utf8.len(text) then
                 return
             end
-            selected_count = selected_count + 1
+            table.insert(text_parts, text)
             for _, part in ipairs(code) do
                 if not part:match(pinyin_part) then
                     return
@@ -155,12 +157,17 @@ function AP.commit_handler(ctx, env)
 
     -- 尾部空段不算一次选择：完整单候选仍由主翻译器学习。
     -- 编码片段数必须与字数一致，才是按字逐段组成的整词。
-    if selected_count <= 1 or #code_table ~= utf8.len(commit_text) then
+    if #text_parts <= 1 or #code_table ~= utf8.len(commit_text) then
+        return
+    end
+
+    local learned_text = table.concat(text_parts)
+    if learned_text ~= commit_text and not is_chinese_only(learned_text) then
         return
     end
 
     local dictEntry = DictEntry()
-    dictEntry.text        = commit_text
+    dictEntry.text        = learned_text
     dictEntry.weight      = 1
     dictEntry.custom_code = table.concat(code_table, " ") .. " "
     env.memory:update_userdict(dictEntry, 1, "")

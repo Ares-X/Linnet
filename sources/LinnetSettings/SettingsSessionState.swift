@@ -2,7 +2,7 @@ import Foundation
 
 struct SettingsConfigurationSession: Equatable, Sendable {
   enum Readiness: Equatable, Sendable { case ready, sourceUnreadable, servicesUnavailable }
-  enum ObservationResult: Equatable, Sendable { case unchanged, reloaded, conflict, ignored }
+  enum ObservationResult: Equatable, Sendable { case unchanged, reloaded, conflict }
   enum CommitKind: Equatable, Sendable { case submittedDraft, externalReplacement }
   enum CommitResult: Equatable, Sendable {
     case accepted, pendingEditsPreserved, conflict, rejectedStaleTicket
@@ -122,15 +122,25 @@ struct SettingsConfigurationSession: Equatable, Sendable {
       baselineRevision: personalBaseline.revision,
       submittedDraft: personalDraft)
   }
+  mutating func observeSources(
+    document: LinnetSettingsDocumentStore.Snapshot,
+    personal: LinnetPersonalDataStore.Snapshot,
+    servicesAvailable: Bool
+  ) -> ObservationResult {
+    let personalResult = observePersonal(personal)
+    let documentResult = observeDocument(document)
+    readiness = servicesAvailable ? .ready : .servicesUnavailable
+    if personalResult == .conflict || documentResult == .conflict { return .conflict }
+    return personalResult == .reloaded || documentResult == .reloaded ? .reloaded : .unchanged
+  }
   mutating func observePersonal(
     _ snapshot: LinnetPersonalDataStore.Snapshot
   ) -> ObservationResult {
-    guard let personalBaseline else { return .ignored }
-    guard snapshot.revision != personalBaseline.revision else {
+    guard snapshot.revision != personalBaseline?.revision else {
       externalPersonalConflict = nil
       return .unchanged
     }
-    if personalDraft == personalBaseline.data {
+    if !personalDataDirty {
       self.personalBaseline = snapshot
       personalDraft = snapshot.data
       externalPersonalConflict = nil
@@ -142,12 +152,11 @@ struct SettingsConfigurationSession: Equatable, Sendable {
   mutating func observeDocument(
     _ snapshot: LinnetSettingsDocumentStore.Snapshot
   ) -> ObservationResult {
-    guard let documentBaseline, let documentBaselineRevision else { return .ignored }
     guard snapshot.revision != documentBaselineRevision else {
       externalDocumentConflict = nil
       return .unchanged
     }
-    if documentDraft == documentBaseline {
+    if !documentDirty {
       self.documentBaseline = snapshot.document
       self.documentBaselineRevision = snapshot.revision
       documentDraft = snapshot.document

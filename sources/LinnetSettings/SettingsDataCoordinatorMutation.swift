@@ -54,7 +54,9 @@ extension SettingsDataCoordinator {
       try requireDirectory(cloudFolder)
       return .cloudRecovery(categories, cloudFolder: cloudFolder)
     case .importPortable(let candidate, let revision):
-      guard !revision.isEmpty else { throw Failure.invalidOperation("empty revision") }
+      guard revision.map({ !$0.isEmpty }) ?? candidate.archive.coversAllPersonalData else {
+        throw Failure.invalidOperation("missing revision for portable import")
+      }
       return .portable(candidate.archive, baseRevision: revision)
     case .restoreBackup(let backup):
       let manifest = try LinnetBackupStore.verifyBackup(at: backup)
@@ -269,17 +271,21 @@ extension SettingsDataCoordinator {
       try requireRevision(baseDocumentRevision, current: documentSnapshot.revision)
       observedPersonal = personalSnapshot
       observedDocument = documentSnapshot
-    case .portable(_, let baseRevision):
+    case .portable(_, let baseRevision?):
       let personalSnapshot = try LinnetPersonalDataStore.snapshot(from: environment.live)
       try requireRevision(baseRevision, current: personalSnapshot.revision)
       observedPersonal = personalSnapshot
       observedDocument = nil
-    case .restore:
+    case .restore, .portable(_, nil):
       do {
         observedPersonal = try LinnetPersonalDataStore.snapshot(from: environment.live)
       } catch LinnetPersonalDataStore.Failure.invalidFile,
         LinnetPersonalDataStore.Failure.invalidData {
         observedPersonal = nil
+      }
+      if case .portable = operation, let observedPersonal {
+        // The source became readable after review. Require a normal revision-bound import.
+        throw Failure.staleRevision(expected: "unreadable", actual: observedPersonal.revision)
       }
       observedDocument = nil
     default:
@@ -363,7 +369,12 @@ extension SettingsDataCoordinator {
     if case .restore = operation {
       // The selected backup, not current live learning, owns restore contents.
     } else {
-      try LinnetBackupStore.copyStable(from: stableBackup, to: candidate)
+      if snapshot.currentPersonal == nil {
+        try LinnetBackupStore.preserveStableSources(
+          from: snapshot.backup.appending(path: "unreadable-source"), to: candidate)
+      } else {
+        try LinnetBackupStore.copyStable(from: stableBackup, to: candidate)
+      }
       try LinnetBackupStore.cloneUserDictionaries(
         named: LinnetBackupStore.learningDirectories,
         from: snapshot.backup.appending(
@@ -398,11 +409,8 @@ extension SettingsDataCoordinator {
         )
       }
     case .portable(let archive, _):
-      guard let currentPersonal = snapshot.currentPersonal else {
-        throw Failure.invalidOperation("missing personal data for import")
-      }
       let replacement = try LinnetBackupStore.replacement(
-        currentPersonalData: currentPersonal.data,
+        currentPersonalData: snapshot.currentPersonal?.data,
         archive: archive
       )
       materializedPersonal = replacement.personalData
@@ -690,16 +698,13 @@ extension SettingsDataCoordinator {
       case .corrupt: corrupt += 1
       }
     }
-    let settingsVersion =
-      (try? LinnetSettingsDocumentStore.load(from: environment.live))?.schemaVersion
-      ?? LinnetSettingsDocument.currentSchemaVersion
     let diagnostics = Diagnostics(
       reachability: reachability,
       runtime: health,
       productName: environment.product,
       appVersion: environment.appVersion,
       dataVersion: environment.dataVersion,
-      settingsVersion: settingsVersion,
+      document: try? LinnetSettingsDocumentStore.snapshot(from: environment.live),
       customWordCount: personal.data.customWords.count,
       disabledWordCount: personal.data.disabledWords.count,
       expansionCount: personal.data.expansions.count,

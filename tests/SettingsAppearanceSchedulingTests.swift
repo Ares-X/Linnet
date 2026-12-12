@@ -79,6 +79,56 @@ struct SettingsAppearanceSchedulingTests {
       "diagnostics did not distinguish available history from unreadable personal data")
     try require(try Data(contentsOf: personalFile) == unreadableBytes,
       "viewing backups rewrote unreadable personal data")
+    let recoveryURL = root.appending(path: "recover.linnet-data")
+    for complete in [false, true] {
+      let categories: Set<LinnetBackupStore.Category> = complete
+        ? [.customWords, .textExpander, .disabledWords] : [.customWords]
+      try LinnetBackupStore.encodePortable(
+        personalData: .empty, learning: [:], categories: categories,
+        createdAt: Date(), appVersion: "1.0.0", dataVersion: "fixture").write(to: recoveryURL)
+      var reviewed: SettingsDataCoordinator.PortableImportCandidate?
+      unreadableModel.inspectPortableImport(recoveryURL) { reviewed = $0 }
+      try await wait("unreadable data blocked archive review") { !unreadableModel.operationActive }
+      guard let reviewed else { fail("recovery archive was not presented") }
+      try require(unreadableModel.canImportPortable(reviewed) == complete
+        && !unreadableModel.configuration.canPersist && (try Data(contentsOf: personalFile)) == unreadableBytes,
+        "review changed live data or allowed a partial repair")
+    }
+    let settingsFile = registry.userDataDirectory.appending(path: LinnetSettingsDocumentStore.fileName)
+    let settingsBytes = try Data(contentsOf: settingsFile)
+    let repaired = Data("Saved\tsaved\n".utf8)
+    try repaired.write(to: personalFile)
+    try Data("{".utf8).write(to: settingsFile)
+    unreadableModel.refreshDiagnostics()
+    try await wait("damaged document diagnosis stalled") { !unreadableModel.operationActive }
+    try require(!unreadableModel.configuration.canPersist,
+      "diagnostics treated an unreadable document as a valid default")
+    try settingsBytes.write(to: settingsFile)
+    unreadableModel.refreshDiagnostics()
+    try await wait("refresh failed to recover a cold session") {
+      !unreadableModel.operationActive && unreadableModel.configuration.canPersist
+    }
+    try require(unreadableModel.configuration.personalDraft.customWords.first?.value == "Saved",
+      "a missing personal baseline recovered as an empty draft")
+    unreadableModel.configuration.personalDraft.customWords.append(.init(value: "Local", code: "local"))
+    let pending = unreadableModel.configuration.personalDraft
+    for changed in [false, true] {
+      try unreadableBytes.write(to: personalFile)
+      unreadableModel.refreshDiagnostics()
+      try await wait("warm session did not detect a broken source") {
+        !unreadableModel.operationActive && !unreadableModel.configuration.canEdit
+      }
+      try (changed ? Data("Remote\tremote\n".utf8) : repaired).write(to: personalFile)
+      unreadableModel.refreshDiagnostics()
+      try await wait("refresh did not recover a warm session") {
+        !unreadableModel.operationActive && unreadableModel.configuration.canEdit
+          && !unreadableModel.personalValidationPending
+      }
+      try require(unreadableModel.configuration.personalDraft == pending
+        && unreadableModel.configuration.hasExternalConflict == changed
+        && unreadableModel.canApplyChanges == !changed,
+        "refresh lost edits or mishandled a real conflict")
+    }
     if let originalPersonalFile {
       try originalPersonalFile.write(to: personalFile)
     } else {

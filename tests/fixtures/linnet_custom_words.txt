@@ -6,3 +6,6 @@
 Linnet Custom	customword
 BlockedCustom	blockedcustom
 don't	don't
+CAFÉ	cafetest
+cafe	cafetest
+Caféine	cafetest
