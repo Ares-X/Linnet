@@ -151,18 +151,12 @@ inline std::string MetadataKey(const std::string& value) {
 }
 
 inline CaseStyle RequestedCase(const std::string& input) {
-  // "i" (lowercase, single-character): always capitalize to "I" regardless
-  // of input case. This is the most common single-letter word and writing it
-  // lowercase is incorrect in standard English.
-  if (input == "i" ||
-      (input.size() == 1 && input.front() >= 'A' && input.front() <= 'Z')) {
-    return CaseStyle::kCapitalized;
-  }
-  if (input.size() <= 1 || input.front() < 'A' || input.front() > 'Z') {
+  if (input.empty() || input.front() < 'A' || input.front() > 'Z') {
     return CaseStyle::kUnchanged;
   }
-  return input[1] >= 'A' && input[1] <= 'Z' ? CaseStyle::kUppercase
-                                             : CaseStyle::kCapitalized;
+  return input.size() > 1 && input[1] >= 'A' && input[1] <= 'Z'
+             ? CaseStyle::kUppercase
+             : CaseStyle::kCapitalized;
 }
 
 inline std::string ApplyCase(std::string value,

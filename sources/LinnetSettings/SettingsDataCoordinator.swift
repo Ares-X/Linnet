@@ -82,7 +82,7 @@ actor SettingsDataCoordinator {
       categories: Set<LinnetBackupStore.Category>,
       cloudFolder: URL
     )
-    case importPortable(PortableImportCandidate, baseRevision: String)
+    case importPortable(PortableImportCandidate, baseRevision: String?)
     case restoreBackup(URL)
     case removeBackupRecord(LinnetBackupStore.BackupRecord)
     case clearLearning(Set<LearningDomain>)
@@ -95,7 +95,7 @@ actor SettingsDataCoordinator {
     let productName: String
     let appVersion: String
     let dataVersion: String
-    let settingsVersion: Int
+    let document: LinnetSettingsDocumentStore.Snapshot?
     let customWordCount: Int
     let disabledWordCount: Int
     let expansionCount: Int
@@ -114,7 +114,7 @@ actor SettingsDataCoordinator {
         "schemas=\(runtime.map { "\($0.availableSchemaCount)/\($0.requiredSchemaCount)" } ?? "unreachable")",
         "app_version=\(appVersion)",
         "data_version=\(dataVersion)",
-        "settings_version=\(settingsVersion)",
+        "settings_version=\(document.map { String($0.document.schemaVersion) } ?? "unreadable")",
         "personal_counts=custom:\(customWordCount),disabled:\(disabledWordCount),expansions:\(expansionCount)",
         "backups=verified:\(verifiedBackupCount),incomplete:\(incompleteBackupCount),corrupt:\(corruptBackupCount)"
       ].joined(separator: "\n")
@@ -211,7 +211,7 @@ actor SettingsDataCoordinator {
     case export(Set<LinnetBackupStore.Category>, destination: URL)
     case cloudRecovery(
       Set<LinnetBackupStore.Category>, cloudFolder: URL)
-    case portable(LinnetBackupStore.PortableArchive, baseRevision: String)
+    case portable(LinnetBackupStore.PortableArchive, baseRevision: String?)
     case restore(URL, LinnetBackupStore.BackupManifest)
     case removeBackup(LinnetBackupStore.BackupRecord)
     case clear(Set<LearningDomain>)

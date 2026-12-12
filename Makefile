@@ -149,7 +149,7 @@ $(SMART_ENGLISH_PLUGIN): Makefile $(SMART_ENGLISH_SOURCES) $(SMART_ENGLISH_HEADE
 		-isystem librime/dist/include \
 		$(SMART_ENGLISH_SOURCES) $(RIME_LIB_DIR)/$(RIME_LIBRARY_FILE_NAME) \
 		$(RIME_LIB_DIR)/rime-plugins/librime-predict.dylib \
-		-o $(SMART_ENGLISH_PLUGIN) \
+		-framework CoreFoundation -o $(SMART_ENGLISH_PLUGIN) \
 		2>&1 | scripts/build-privacy redact
 
 BUILD_SETTINGS += COMPILER_INDEX_STORE_ENABLE=YES

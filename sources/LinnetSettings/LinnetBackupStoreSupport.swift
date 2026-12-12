@@ -192,7 +192,9 @@ extension LinnetBackupStore {
     )
   }
 
-  static func validate(_ archive: PortableArchive) throws {
+  static func validate(
+    _ archive: PortableArchive, preserving current: LinnetPersonalData? = nil
+  ) throws -> LinnetPersonalData {
     guard archive.formatVersion == portableFormatVersion else {
       throw Failure.unsupportedVersion(archive.formatVersion)
     }
@@ -207,7 +209,7 @@ extension LinnetBackupStore {
     guard payloadCategories == categories else {
       throw Failure.invalidCategory("payload does not match selected categories")
     }
-    try validatePortablePersonalData(archive.personal)
+    return try validatePortablePersonalData(archive.personal, preserving: current)
   }
 
   static func validatePersonalArtifacts(
@@ -252,8 +254,10 @@ extension LinnetBackupStore {
     }
   }
 
-  static func validatePortablePersonalData(_ artifacts: [PortablePersonalArtifact]) throws {
-    var candidate = LinnetPersonalData.empty
+  static func validatePortablePersonalData(
+    _ artifacts: [PortablePersonalArtifact], preserving current: LinnetPersonalData?
+  ) throws -> LinnetPersonalData {
+    var candidate = current ?? .empty
     for artifact in artifacts {
       switch artifact.category {
       case .customWords:
@@ -271,7 +275,7 @@ extension LinnetBackupStore {
       }
     }
     do {
-      _ = try LinnetPersonalDataStore.normalized(candidate)
+      return try LinnetPersonalDataStore.normalized(candidate)
     } catch {
       throw Failure.invalidDocument("personal data")
     }

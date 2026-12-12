@@ -13,14 +13,14 @@ struct PersonalDataStoreTests {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       let source = LinnetPersonalData(
         customWords: [.init(value: "Linnet", code: "rime duo")],
-        disabledWords: ["Cloud", "cloud", "forbidden word"],
+        disabledWords: ["Cloud", "cloud", "forbidden word", "CAFÉ", "Café", "café"],
         expansions: [.init(value: "Best regards,", trigger: "x;br")]
       )
       try LinnetPersonalDataStore.writePersonalFiles(source, to: directory)
       try LinnetPersonalDataStore.writeRuntimeSettings(source, to: directory)
       let loaded = try LinnetPersonalDataStore.load(from: directory)
       guard loaded.customWords.map({ "\($0.value)\t\($0.code)" }) == ["Linnet\trime duo"],
-        loaded.disabledWords.map(\.value) == ["cloud", "forbidden word"],
+        loaded.disabledWords.map(\.value) == ["café", "cloud", "forbidden word"],
         loaded.expansions.map({ "\($0.value)\t\($0.trigger)" }) == ["Best regards,\tx;br"]
       else {
         fail("personal data did not round-trip through canonical files")
@@ -33,6 +33,7 @@ struct PersonalDataStoreTests {
       guard LinnetPersonalDataStore.userSettingsFile == "linnet_user.custom.yaml",
         yaml.hasPrefix("patch:\n"),
         yaml.contains("    - \"cloud\""),
+        yaml.contains("    - \"café\""),
         !yaml.contains("sentence_capitalization"),
         !yaml.contains("tab_behavior")
       else {
@@ -42,7 +43,7 @@ struct PersonalDataStoreTests {
       let snapshot = try LinnetPersonalDataStore.snapshot(from: directory)
       let equivalent = LinnetPersonalData(
         customWords: [.init(value: "Linnet", code: "rime duo")],
-        disabledWords: ["forbidden word", "CLOUD", "cloud"],
+        disabledWords: ["forbidden word", "CLOUD", "cloud", "café"],
         expansions: [.init(value: "Best regards,", trigger: "x;br")]
       )
       let equivalentRevision = try LinnetPersonalDataStore.revision(for: equivalent)
@@ -54,7 +55,7 @@ struct PersonalDataStoreTests {
       let changedRevision = try LinnetPersonalDataStore.revision(
         for: .init(
           customWords: [.init(value: "Linnet 2", code: "rime duo")],
-          disabledWords: ["cloud", "forbidden word"],
+          disabledWords: ["café", "cloud", "forbidden word"],
           expansions: [.init(value: "Best regards,", trigger: "x;br")]
         ))
       guard changedRevision != snapshot.revision else {
@@ -261,6 +262,7 @@ struct PersonalDataStoreTests {
         .init(value: "  TODO", trigger: "x;indent"),
         .init(value: " A B ", trigger: "x;space"),
         .init(value: "中文 ", trigger: "x;zh"),
+        .init(value: " cafe\u{0301} 👩‍💻 ", trigger: "x;cafe"),
         .init(value: "   ", trigger: "x;"),
       ])
     let normalized = try LinnetPersonalDataStore.normalized(source)
@@ -288,11 +290,15 @@ struct PersonalDataStoreTests {
       fail("personal revision ignored an expansion's trailing space")
     }
     for control in ["\t", "\n", "\r", "\0"] {
-      for value in [" \(control)body ", control] {
+      for value in [" \(control)body ", control, "a\(control)\u{0301}b", "a\(control)\u{FE0F}b"] {
         let invalid = LinnetPersonalData.Expansion(value: value, trigger: "x;bad")
         expectIssue(
           .init(location: .expansion(invalid.id, .value), reason: .invalid),
           in: .init(customWords: [], disabledWords: [], expansions: [invalid]))
+        let word = LinnetPersonalData.CustomWord(value: "a\(value)b", code: "bad")
+        expectIssue(
+          .init(location: .customWord(word.id, .value), reason: .invalid),
+          in: .init(customWords: [word], disabledWords: [], expansions: []))
       }
     }
     let blank = LinnetPersonalData.Expansion(value: "   ", trigger: "x;blank")

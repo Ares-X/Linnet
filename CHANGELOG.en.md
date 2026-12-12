@@ -6,6 +6,13 @@ This file records application features, fixes, interaction improvements, and ins
 README, documentation, CI, build and release-script changes are not product version changes. For inherited Squirrel history, see the
 [Squirrel changelog](https://github.com/rime/squirrel/blob/master/CHANGELOG.md).
 
+## 0.1.35 — 2026-12-12
+
+- Hallelujah imports preserve existing expansions starting with #. Personal words and expansions reject invalid separators early and commit the exact Unicode bytes you saved.
+- Recover unreadable personal files from a backup containing custom words, disabled words and Text Expander entries. After repairing files, refresh diagnostics to resume editing with your draft intact.
+- Ordinary completions starting with lowercase i follow the sentence capitalization setting. Disabled words with accents, such as CAFÉ, use the same case rules as Settings.
+- Traditional Chinese output now learns phrases from the original dictionary forms. Input without context skips unnecessary English history parsing, and cloud recovery avoids redundant reads.
+
 ## 0.1.34 — 2026-12-03
 
 - Input resumes on the first keystroke after a settings or data update and preserves the keyboard layout and the composition caret in Terminal's candidate window. Automatic phrase learning supports CJK Extension G characters.

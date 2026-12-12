@@ -1,6 +1,7 @@
 // Copyright Linnet contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <CoreFoundation/CoreFoundation.h>
 #include <rime/algo/algebra.h>
 #include <rime/algo/syllabifier.h>
 #include <rime/candidate.h>
@@ -64,8 +65,34 @@ constexpr double kRawTransportPriority = 1000.0;
 constexpr double kPinyinTransportPriority = -2.0;
 
 string NormalizeDisabledValue(string value, bool strip_spacing_projection) {
-  if (strip_spacing_projection && !value.empty() && value.front() == ' ') value.erase(value.begin());
-  for (char& byte : value) if (byte >= 'A' && byte <= 'Z') byte = static_cast<char>(std::tolower(static_cast<unsigned char>(byte)));
+  if (strip_spacing_projection && !value.empty() && value.front() == ' ') {
+    value.erase(value.begin());
+  }
+  if (std::all_of(value.begin(), value.end(),
+                  [](unsigned char byte) { return byte < 0x80; })) {
+    for (char& byte : value) {
+      if (byte >= 'A' && byte <= 'Z') byte += 'a' - 'A';
+    }
+    return value;
+  }
+
+  // Match Settings' locale-independent lowercased() and Swift String
+  // canonical equality. Keep accents and the displayed candidate intact.
+  const auto original = CFStringCreateWithBytes(
+      nullptr, reinterpret_cast<const UInt8*>(value.data()), value.size(),
+      kCFStringEncodingUTF8, false);
+  if (!original) return value;
+  const auto key = CFStringCreateMutableCopy(nullptr, 0, original);
+  CFRelease(original);
+  CFStringLowercase(key, nullptr);
+  CFStringNormalize(key, kCFStringNormalizationFormC);
+  const CFIndex length = CFStringGetLength(key);
+  value.resize(CFStringGetMaximumSizeForEncoding(length, kCFStringEncodingUTF8));
+  CFIndex bytes = 0;
+  CFStringGetBytes(key, CFRangeMake(0, length), kCFStringEncodingUTF8, 0, false,
+                   reinterpret_cast<UInt8*>(value.data()), value.size(), &bytes);
+  CFRelease(key);
+  value.resize(bytes);
   return value;
 }
 

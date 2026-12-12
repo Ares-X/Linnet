@@ -121,7 +121,7 @@ deploy() {
 
 run_probe() {
   local label="$1"
-  "${probe}" "${shared}" "${user}" linnet_zh_pinyin \
+  "${probe}" "${shared}" "${user}" "${2:-linnet_zh_pinyin}" \
     >"${work_root}/${label}.out" \
     2>"${work_root}/${label}.err"
 }
@@ -246,24 +246,34 @@ project_learning_policy enhanced
 deploy enhanced
 assert_setting true true
 assert_userdb_excludes \
-  enhanced-initial-userdb 云杉码 𰻞码 霜河栈 雪松栈 "${sentinel_word}"
+  enhanced-initial-userdb 云杉码 雲杉碼 𰻞码 霜河栈 雪松栈 "${sentinel_word}"
 run_probe enhanced-learn <<'EOF'
-learn 云杉码 yunshanma 云杉 码
+traditional learn 雲杉碼 yunshanma 雲杉 碼
 list yunshanma
 learn 𰻞码 biangma 𰻞 码
 list biangma
 EOF
-rg -Fq $'LEARN_COMMIT\t云杉码' "${work_root}/enhanced-learn.out"
+rg -Fq $'LEARN_COMMIT\t雲杉碼' "${work_root}/enhanced-learn.out"
 contains_candidate "${work_root}/enhanced-learn.out" yunshanma 云杉码
+run_probe enhanced-flypy linnet_zh_flypy <<'EOF'
+traditional list yyujma
+EOF
+contains_candidate "${work_root}/enhanced-flypy.out" yyujma 雲杉碼
 rg -Fq $'LEARN_COMMIT\t𰻞码' "${work_root}/enhanced-learn.out"
 contains_candidate "${work_root}/enhanced-learn.out" biangma 𰻞码
 export_userdb "${work_root}/enhanced-userdb.txt"
-for learned_word in 云杉码 𰻞码; do
-  userdb_contains_word "${work_root}/enhanced-userdb.txt" "${learned_word}" || {
-    echo "verify_chinese_learning_policy: enhanced policy did not write ${learned_word}" >&2
-    exit 1
-  }
-done
+# Native learning can produce the genuine word as well. Reject a second,
+# converted key even when the genuine one is present.
+ruby -e '
+  entries = File.readlines(ARGV.fetch(0)).map { |line| line.chomp.split("\t") }
+  abort "traditional display leaked into userdb" if entries.any? { |entry| entry[0] == "雲杉碼" }
+  codes = entries.select { |entry| entry[0] == "云杉码" }.map { |entry| entry[1].strip }
+  abort "unexpected 云杉码 codes: #{codes.inspect}" unless codes == ["yún shān mǎ"]
+' "${work_root}/enhanced-userdb.txt"
+userdb_contains_word "${work_root}/enhanced-userdb.txt" 𰻞码 || {
+  echo "verify_chinese_learning_policy: enhanced policy did not write 𰻞码" >&2
+  exit 1
+}
 verify_selection_identity
 seed_userdb_sentinel
 

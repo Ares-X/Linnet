@@ -856,7 +856,7 @@ struct DataTabView: View {
           guard let source = model.choosePortableImportSource(locale: locale) else { return }
           model.inspectPortableImport(source) { pendingPortableImport = $0 }
         }
-          .disabled(!model.configuration.canPersist || model.operationActive)
+          .disabled(model.operationActive)
         Spacer()
         Button("Open Data Folder") { model.openDataFolder() }
           .disabled(!model.dataServicesAvailable)

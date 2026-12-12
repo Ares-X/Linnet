@@ -25,12 +25,9 @@ extension SettingsModel {
     do {
       let personalSnapshot = try LinnetPersonalDataStore.snapshot(from: userDirectory)
       let documentSnapshot = try LinnetSettingsDocumentStore.snapshot(from: userDirectory)
-      let personal = configuration.observePersonal(personalSnapshot)
-      let document = configuration.observeDocument(documentSnapshot)
-      if personal == .conflict || document == .conflict { return .conflict }
-      if personal == .reloaded || document == .reloaded { return .reloaded }
-      if personal == .unchanged && document == .unchanged { return .unchanged }
-      return .ignored
+      return configuration.observeSources(
+        document: documentSnapshot, personal: personalSnapshot,
+        servicesAvailable: dataServicesAvailable)
     } catch {
       configuration.markSourceUnreadable()
       settingsPresentationLogger.error(
@@ -169,6 +166,13 @@ extension SettingsModel {
     default: false
     }
   }
+  func canImportPortable(_ candidate: SettingsDataCoordinator.PortableImportCandidate) -> Bool {
+    configuration.canPersist || (dataServicesAvailable
+      && configuration.readiness == .sourceUnreadable
+      && configuration.documentBaseline != nil && !configuration.hasExternalConflict
+      && candidate.archive.coversAllPersonalData)
+  }
+
   var canRestoreBackup: Bool {
     dataServicesAvailable
       && (configuration.canPersist || configuration.readiness == .sourceUnreadable)
@@ -403,6 +407,19 @@ extension SettingsModel {
       case .englishLearning: chinese ? "英文学习" : "English learning"
       }
     }.joined(separator: chinese ? "、" : ", ")
+    if configuration.readiness == .sourceUnreadable {
+      let summary = chinese
+        ? "备份创建时间：\(createdAt)。包含：\(categories)（共 \(candidate.recordCount) 条记录）。"
+        : "Backup created: \(createdAt). Includes \(categories) (\(candidate.recordCount) records). "
+      guard candidate.archive.coversAllPersonalData else {
+        return summary + (chinese
+          ? "本机数据无法读取。请选择同时包含自定义词、禁用词和文本展开的备份。"
+          : "Local data is unreadable. Choose a backup with custom words, disabled words and Text Expander.")
+      }
+      return summary + (chinese
+        ? "恢复需要可读取的设置文件。将保留原始文件并替换所列类别，原始文件无法作为已验证备份恢复。"
+        : "Recovery requires readable settings. Original files will be kept as unverified copies before replacing the listed categories.")
+    }
     if chinese {
       return "备份创建时间：\(createdAt)。归档版本：应用 \(candidate.appVersion)，数据 \(candidate.dataVersion)。将替换："
         + "\(categories)（共 \(candidate.recordCount) 条记录）；其他类别保持不变，操作前会自动备份。"

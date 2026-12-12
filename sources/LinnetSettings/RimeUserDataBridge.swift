@@ -255,16 +255,10 @@ struct RimeUserDataBridge {
     to desired: LinnetPersonalData
   ) -> Set<PersonalDictionary> {
     var changed: Set<PersonalDictionary> = []
-    if current.customWords.count != desired.customWords.count
-      || zip(current.customWords, desired.customWords).contains(where: {
-        $0.value != $1.value || $0.code != $1.code
-      }) {
+    if !current.customWords.elementsEqual(desired.customWords, by: { $0.hasSameTableContent(as: $1) }) {
       changed.insert(.customWords)
     }
-    if current.expansions.count != desired.expansions.count
-      || zip(current.expansions, desired.expansions).contains(where: {
-        $0.value != $1.value || $0.trigger != $1.trigger
-      }) {
+    if !current.expansions.elementsEqual(desired.expansions, by: { $0.hasSameTableContent(as: $1) }) {
       changed.insert(.textExpander)
     }
     return changed

@@ -13,6 +13,14 @@ struct LinnetPersonalData: Equatable, Sendable {
       self.value = value
       self.code = code
     }
+
+    func hasSameTableContent(as other: Self) -> Bool {
+      code == other.code && value.utf8.elementsEqual(other.value.utf8)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+      lhs.id == rhs.id && lhs.hasSameTableContent(as: rhs)
+    }
   }
 
   struct Expansion: Equatable, Identifiable, Sendable {
@@ -24,6 +32,14 @@ struct LinnetPersonalData: Equatable, Sendable {
       self.id = id
       self.value = value
       self.trigger = trigger
+    }
+
+    func hasSameTableContent(as other: Self) -> Bool {
+      trigger == other.trigger && value.utf8.elementsEqual(other.value.utf8)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+      lhs.id == rhs.id && lhs.hasSameTableContent(as: rhs)
     }
   }
 
@@ -196,14 +212,15 @@ enum LinnetPersonalDataStore {
 }
 
 extension LinnetPersonalDataStore {
-  fileprivate struct TableRow {
+  struct TableRow {
     let value: String
     let code: String
   }
 
   static func validValue(_ value: String) -> Bool {
-    !value.isEmpty && !value.contains("\t") && !value.contains("\n") && !value.contains("\r")
-      && !value.contains("\0")
+    !value.isEmpty && !value.unicodeScalars.contains {
+      $0 == "\t" || $0 == "\n" || $0 == "\r" || $0 == "\0"
+    }
   }
 
   fileprivate static func renderedFiles(
@@ -270,12 +287,27 @@ extension LinnetPersonalDataStore {
   fileprivate static func readTable(_ file: URL) throws -> [TableRow] {
     guard FileManager.default.fileExists(atPath: file.path) else { return [] }
     var rows: [TableRow] = []
+    try forEachTableRow(in: file) { row, _ in rows.append(row) }
+    return rows
+  }
+
+  static func forEachTableRow(
+    in file: URL,
+    checkpoint: () throws -> Void = {},
+    onComment: (String, Int) throws -> Void = { _, _ in },
+    _ body: (TableRow, Int) throws -> Void
+  ) throws {
     var commentsEnabled = true
-    try forEachLine(in: file) { line in
+    var lineNumber = 0
+    try forEachLine(in: file, checkpoint: checkpoint) { line in
+      try checkpoint()
+      lineNumber += 1
       if line.trimmingCharacters(in: .whitespaces).isEmpty { return }
       if commentsEnabled, line.hasPrefix("#") {
         if line.trimmingCharacters(in: .whitespaces) == "# no comment" {
           commentsEnabled = false
+        } else {
+          try onComment(line, lineNumber)
         }
         return
       }
@@ -287,9 +319,8 @@ extension LinnetPersonalDataStore {
       else {
         throw Failure.invalidFile(file.lastPathComponent)
       }
-      rows.append(TableRow(value: value, code: code))
+      try body(TableRow(value: value, code: code), lineNumber)
     }
-    return rows
   }
 
   struct LegacyUserSettings: Equatable, Sendable {
@@ -440,6 +471,7 @@ extension LinnetPersonalDataStore {
 
   fileprivate static func forEachLine(
     in file: URL,
+    checkpoint: () throws -> Void = {},
     _ body: (String) throws -> Void
   ) throws {
     let opened = try openRegularFile(file)
@@ -449,6 +481,7 @@ extension LinnetPersonalDataStore {
     var observedBytes = 0
 
     while true {
+      try checkpoint()
       let chunk = try handle.read(upToCount: 32 * 1024) ?? Data()
       if chunk.isEmpty { break }
       observedBytes += chunk.count
@@ -518,7 +551,7 @@ extension LinnetPersonalDataStore {
   ) throws {
     var lineBytes = bytes
     if lineBytes.last == 0x0d { lineBytes = lineBytes.dropLast() }
-    guard let line = String(data: Data(lineBytes), encoding: .utf8), !line.contains("\0") else {
+    guard !lineBytes.contains(0), let line = String(data: Data(lineBytes), encoding: .utf8) else {
       throw Failure.invalidFile(file.lastPathComponent)
     }
     try body(line)

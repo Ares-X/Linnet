@@ -763,6 +763,27 @@ struct SettingsDataCoordinatorTests {
         try Data(contentsOf: live.appending(path: "user.yaml")) == preflightLiveSentinel
       else { fail("large Hallelujah inspection changed live data") }
 
+      let invalidPhases = PhaseHarness()
+      let backupsBeforeInvalid = try fileManager.contentsOfDirectory(atPath: registry.backupsDirectory.path)
+      let invalidExpansion = LinnetPersonalData.Expansion(value: "a\t\u{0301}b", trigger: "x;bad")
+      do {
+        _ = try await coordinator.run(
+          .applyConfiguration(
+            personal: .init(customWords: [], disabledWords: [], expansions: [invalidExpansion]),
+            document: .default,
+            basePersonalRevision: try LinnetPersonalDataStore.snapshot(from: live).revision,
+            baseDocumentRevision: try LinnetSettingsDocumentStore.snapshot(from: live).revision
+          ), progress: { invalidPhases.record($0.phase) })
+        fail("invalid table delimiter passed Apply preflight")
+      } catch LinnetPersonalDataStore.Failure.invalidData(let issue) {
+        guard issue.location == .expansion(invalidExpansion.id, .value),
+          requestOrder.currentRequestCount() == requestsBeforeRejectedPreflight,
+          invalidPhases.snapshot() == [.preflight, .failed],
+          try fileManager.contentsOfDirectory(atPath: registry.backupsDirectory.path) == backupsBeforeInvalid,
+          try Data(contentsOf: live.appending(path: "user.yaml")) == preflightLiveSentinel
+        else { fail("invalid personal data crossed the preflight boundary") }
+      }
+
       let invalidSchema = fixtureRoot.appending(path: "invalid-substitutions.sqlite3")
       try makeInvalidSubstitutionDatabase(at: invalidSchema)
       do {
@@ -983,7 +1004,9 @@ struct SettingsDataCoordinatorTests {
         Set(try fileManager.contentsOfDirectory(atPath: registry.transactionsDirectory.path))
           == mergeFailureTransactions
       else { fail("failed Hallelujah merge did not restore Host and preserve live bytes") }
-      try Data("one\tx;Key\ntwo\tx;key\n".utf8).write(to: mergeFailureTable)
+      let existingTable = Data(
+        "# Rime table\r\n# no comment \r\none\tx;Key\r\ntwo\tx;key\r\n#标签\tx;tag\r\n".utf8)
+      try existingTable.write(to: mergeFailureTable)
 
       guard let legacyCandidate = try await coordinator.inspectLegacy(
         hallelujahDatabase: database, legacyUserDirectory: legacy),
@@ -999,6 +1022,10 @@ struct SettingsDataCoordinatorTests {
         sourceHash: sourceHash,
         fixtureRoot: fixtureRoot
       )
+      guard let backup = legacyResult.backupDirectory,
+        try Data(contentsOf: backup.appending(path: "stable/\(LinnetPersonalDataStore.expansionsFile)"))
+          == existingTable
+      else { fail("legacy import backup did not preserve the original table bytes") }
       var originalLearning: [String: [String: String]] = [:]
       for schema in LinnetSettingsContract.learningDictionaries.sorted() {
         try seedRawDictionary(schema, directory: live, fixtureRoot: fixtureRoot)
@@ -2099,6 +2126,7 @@ struct SettingsDataCoordinatorTests {
         "one\tx;Key",
         "be right back\tx;brb",
         "two\tx;key",
+        "#标签\tx;tag",
       ],
       try exportContains(
         "linnet_zh", row: "你好\tni hao", directory: live, fixtureRoot: fixtureRoot
@@ -2736,6 +2764,45 @@ struct SettingsDataCoordinatorTests {
       "linnet_zh", expected: chineseState, directory: live, operation: "restore unreadable source")
     try verifyRawDictionary(
       "linnet_en", expected: englishState, directory: live, operation: "restore unreadable source")
+    let document = try LinnetSettingsDocumentStore.snapshot(from: live)
+    let cloud = fixtureRoot.appending(path: "cloud-personal-repair")
+    try FileManager.default.createDirectory(at: cloud, withIntermediateDirectories: false)
+    let portable = try LinnetBackupStore.encodePortable(
+      personalData: personal.data, learning: [:],
+      categories: [.customWords, .disabledWords, .textExpander],
+      createdAt: Date(), appVersion: "1.0.0", dataVersion: "fixture")
+    _ = try LinnetCloudRecoveryArchive.publish(portable: portable, in: cloud)
+    try damaged.write(to: personalFile, options: .atomic)
+    guard let candidate = try await coordinator.inspectCloudRecovery(in: cloud),
+      try Data(contentsOf: personalFile) == damaged
+    else { fail("cloud review required or changed live personal data") }
+    let recovery = SettingsDataCoordinator.DataOperation.importPortable(candidate, baseRevision: nil)
+    try Data().write(to: forceRollback)
+    do {
+      _ = try await coordinator.run(recovery)
+      fail("cloud recovery ignored a failed activation")
+    } catch SettingsDataCoordinator.Failure.requestFailed(.activationRolledBack) {
+      guard try Data(contentsOf: personalFile) == damaged else {
+        fail("cloud rollback lost the original bytes")
+      }
+    }
+    try FileManager.default.removeItem(at: forceRollback)
+    let recovered = try await coordinator.run(recovery)
+    guard let raw = recovered.backupDirectory,
+      try Data(contentsOf: raw.appending(path: "unreadable-source")
+        .appending(path: LinnetPersonalDataStore.customWordsFile)) == damaged,
+      recovered.personalSnapshot.revision == personal.revision,
+      recovered.documentEffect == .observed,
+      try LinnetSettingsDocumentStore.snapshot(from: live) == document
+    else { fail("cloud recovery lost the damaged bytes or replaced settings") }
+    do {
+      _ = try await coordinator.run(recovery)
+      fail("revision-free import overwrote a readable source")
+    } catch SettingsDataCoordinator.Failure.staleRevision {}
+    try verifyRawDictionary(
+      "linnet_zh", expected: chineseState, directory: live, operation: "portable personal recovery")
+    try verifyRawDictionary(
+      "linnet_en", expected: englishState, directory: live, operation: "portable personal recovery")
     try verifyNihaoVisibility(false, live: live, shared: registry.activeSharedDataDirectory)
   }
 

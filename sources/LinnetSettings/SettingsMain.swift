@@ -438,10 +438,6 @@ extension SettingsModel {
     _ inspect: @escaping @MainActor (SettingsDataCoordinator) async throws -> Result?,
     completion: @escaping @MainActor (Result) -> Void
   ) {
-    guard configuration.canPersist else {
-      status = .operationFailed(.unavailable)
-      return
-    }
     guard !operationActive else {
       status = .operationFailed(.hostBusy)
       return
@@ -476,14 +472,16 @@ extension SettingsModel {
       status = .operationFailed(.hostBusy)
       return
     }
-    guard let ticket = configuration.makePersonalTicket() else {
+    guard canImportPortable(candidate) else {
       status = .operationFailed(.unavailable)
       return
     }
+    let ticket = configuration.makePersonalTicket()
     run(
       .portableImport,
-      operation: .importPortable(candidate, baseRevision: ticket.baselineRevision),
-      personalTicket: ticket
+      operation: .importPortable(candidate, baseRevision: ticket?.baselineRevision),
+      personalTicket: ticket,
+      recoveryAfterCommit: ticket == nil
     ) { _ in .portableImported }
   }
 
@@ -805,14 +803,24 @@ extension SettingsModel {
     documentTicket: SettingsConfigurationSession.DocumentTicket?,
     recoveryAfterCommit: Bool
   ) -> SettingsOutcomeAcceptance {
-    if let result = outcome.diagnostics { diagnostics = result }
     if let records = outcome.backupRecords { backupHistory.finishLoading(records) }
+    if let result = outcome.diagnostics {
+      diagnostics = result
+      return observeConfiguration(document: result.document, personal: outcome.personalSnapshot)
+    }
     if recoveryAfterCommit {
-      guard case .externalReplacement = outcome.personalEffect,
-        case .externalReplacement = outcome.documentEffect,
-        recoverConfiguration(using: outcome.personalSnapshot)
-      else { return .rejected }
-      return .accepted
+      guard case .externalReplacement = outcome.personalEffect else { return .rejected }
+      if case .observed = outcome.documentEffect, let userDirectory {
+        return observeConfiguration(
+          document: try? LinnetSettingsDocumentStore.snapshot(from: userDirectory),
+          personal: outcome.personalSnapshot)
+      }
+      guard case .externalReplacement(let document) = outcome.documentEffect else { return .rejected }
+      let previousDraft = configuration.personalDraft
+      configuration = SettingsConfigurationSession(
+        document: document, personal: outcome.personalSnapshot, servicesAvailable: dataServicesAvailable)
+      if previousDraft == configuration.personalDraft { schedulePersonalValidation() }
+      return configuration.canPersist ? .accepted : .rejected
     }
 
     let personalAcceptance = acceptPersonalEffect(outcome, ticket: personalTicket)
@@ -823,29 +831,17 @@ extension SettingsModel {
       ? .conflict : .accepted
   }
 
-  private func recoverConfiguration(
-    using personal: LinnetPersonalDataStore.Snapshot
-  ) -> Bool {
-    guard let userDirectory else { return false }
-    do {
-      let previousDraft = configuration.personalDraft
-      let restored = SettingsConfigurationSession(
-        document: try LinnetSettingsDocumentStore.snapshot(from: userDirectory),
-        personal: personal,
-        servicesAvailable: dataServicesAvailable
-      )
-      configuration = restored
-      if previousDraft == restored.personalDraft {
-        schedulePersonalValidation()
-      }
-      return configuration.readiness == .ready
-    } catch {
+  private func observeConfiguration(
+    document: LinnetSettingsDocumentStore.Snapshot?,
+    personal: LinnetPersonalDataStore.Snapshot
+  ) -> SettingsOutcomeAcceptance {
+    guard let document else {
       configuration.markSourceUnreadable()
-      settingsModelLogger.error(
-        "Restored settings could not be loaded: \(error.localizedDescription, privacy: .private)"
-      )
-      return false
+      return .rejected
     }
+    return configuration.observeSources(
+      document: document, personal: personal, servicesAvailable: dataServicesAvailable
+    ) == .conflict ? .conflict : .accepted
   }
 
   func refreshBackups() {

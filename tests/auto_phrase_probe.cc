@@ -7,6 +7,7 @@
 //
 // Commands are read from stdin, one per line:
 //
+//   traditional <command>           Enable traditional output for this session.
 //   list <code>                     Print up to 30 candidates for <code>
 //   learn <word> <full-code> <candidate>...
 //                                   In one session: type <full-code>, then
@@ -317,6 +318,10 @@ int main(int argc, char** argv) {
       Fail("session unavailable");
     }
     Probe probe(api, session, schema_name);
+    if (command == "traditional") {
+      api->set_option(session, "traditionalization", true);
+      input >> command;
+    }
     if (command == "list" || command == "verify") {
       std::string code;
       input >> code;

@@ -401,9 +401,40 @@ struct LinnetBackupStoreTests {
     let heads = try fileManager.contentsOfDirectory(
       at: cloudRoot.appending(path: "heads"), includingPropertiesForKeys: nil)
       .sorted { $0.lastPathComponent > $1.lastPathComponent }
-    let newestHead = try JSONSerialization.jsonObject(
-      with: Data(contentsOf: heads[0])) as! [String: Any]
+    let original = try Data(contentsOf: heads[0])
+    let newestHead = try JSONSerialization.jsonObject(with: original) as! [String: Any]
     let steps = newestHead["deltas"] as! [[String: Any]]
+    // Keep the actual batches and their SHA-256 values intact. Select the
+    // snapshot after editing, so selection identity cannot mask a bad digest.
+    for alterMiddleStep in [true, false] {
+      var modified = newestHead
+      if alterMiddleStep {
+        var deltas = steps
+        deltas[1]["targetDigest"] = newestHead["baseDigest"]
+        modified["deltas"] = deltas
+      } else {
+        modified["targetDigest"] = newestHead["baseDigest"]
+      }
+      try JSONSerialization.data(withJSONObject: modified).write(to: heads[0])
+      guard let selection = try LinnetCloudRecoveryArchive.snapshots(in: root).first,
+        selection.id == heads[0].lastPathComponent else { fail("wrong recovery head selected") }
+      let review = root.appending(path: "review")
+      try makeDirectory(review)
+      do {
+        _ = try LinnetCloudRecoveryArchive.materialize(in: root, workspace: review, snapshot: selection)
+        fail("selected recovery accepted inconsistent target metadata")
+      } catch LinnetCloudRecoveryArchive.Failure.invalid(let detail) {
+        guard detail == (alterMiddleStep ? "delta target" : "head target") else {
+          fail("unexpected target verification failure: \(detail)")
+        }
+      }
+      guard let older = try LinnetCloudRecoveryArchive.materialize(in: root, workspace: review),
+        try Data(contentsOf: older) == payloads[2] else {
+        fail("invalid target metadata blocked the previous recovery")
+      }
+      try fileManager.removeItem(at: review)
+    }
+    try original.write(to: heads[0])
     let corruptDelta = cloudRoot.appending(path: "deltas/" + (steps[1]["name"] as! String))
     let corruptBytes = Data("corrupt middle delta".utf8)
     try corruptBytes.write(to: corruptDelta)
