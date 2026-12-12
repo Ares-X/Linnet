@@ -130,13 +130,13 @@
   ],
   "core" : {
     "artifact_format" : "app-tar-gzip",
-    "artifact_url" : "https://github.com/Ares-X/Linnet/releases/download/core-v0.1.34/Linnet-0.1.34-arm64-Core.linnetcore",
-    "build" : 116,
-    "bytes" : 6754236,
-    "release_url" : "https://github.com/Ares-X/Linnet/releases/tag/core-v0.1.34",
-    "revision" : "cca054587bcbc5e7cfa48f04416092160531584d",
-    "sha256" : "39e77ba668601e55b8cacb00ebd52b19544ae41215c2a9570fab19b99a5df29b",
-    "version" : "0.1.34"
+    "artifact_url" : "https://github.com/Ares-X/Linnet/releases/download/core-v0.1.35/Linnet-0.1.35-arm64-Core.linnetcore",
+    "build" : 117,
+    "bytes" : 6756949,
+    "release_url" : "https://github.com/Ares-X/Linnet/releases/tag/core-v0.1.35",
+    "revision" : "7b7cb12fe89dfdf7ab35141522f0af0abc173b87",
+    "sha256" : "40a97b9d743aa9224874d38a7a1f9887d8aef6729c45d41be9a25fed0978ccc0",
+    "version" : "0.1.35"
   },
   "format" : 2,
   "sequence" : 50
