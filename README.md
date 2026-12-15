@@ -11,7 +11,7 @@
   <img src="https://img.shields.io/badge/macOS-13%2B-blue" alt="macOS 13+">
   <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-blue" alt="Apple Silicon arm64">
   <a href="https://github.com/Ares-X/Linnet/actions/workflows/pull-request-ci.yml"><img src="https://github.com/Ares-X/Linnet/actions/workflows/pull-request-ci.yml/badge.svg?event=pull_request" alt="PR CI"></a>
-  <a href="https://github.com/sponsors/Ares-X"><img src="https://img.shields.io/badge/Sponsor-ea4aaa?logo=githubsponsors&amp;logoColor=white" alt="Sponsor"></a>
+  <a href="https://github.com/sponsors/Ares-X"><img src="https://img.shields.io/badge/Sponsor-444c56?style=flat&amp;logo=githubsponsors&amp;logoColor=ff80b5" alt="Sponsor"></a>
 </p>
 
 Linnet（双韵）是一款为 macOS 打造的开源双语输入法，将中文输入与 Smart English 放进同一个系统输入源。
